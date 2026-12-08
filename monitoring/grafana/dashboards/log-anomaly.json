@@ -1,0 +1,1 @@
+{"panels":[{"gridPos":{"h":8,"w":12,"x":0,"y":0},"targets":[{"expr":"logs_total"}],"title":"Total log lines","type":"stat"},{"gridPos":{"h":8,"w":12,"x":12,"y":0},"targets":[{"expr":"anomalies_total"}],"title":"Flagged lines","type":"stat"}],"title":"Log Anomaly Detector"}

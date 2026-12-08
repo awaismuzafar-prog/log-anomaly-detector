@@ -1,0 +1,116 @@
+# Changelog
+
+## 1.7.1, 8 Dec 2026
+
+- Fixed the pip install failure on Python 3.14. psycopg[binary] went from 3.2.6 to 3.3.10 in requirements.txt. Version 3.2.6 has no wheel for Python 3.14, so pip failed with no matching distribution found. Version 3.3.10 has wheels for Python 3.10 to 3.14, including Windows. No other pin changed. All other pinned versions already have Python 3.13 and 3.14 wheels.
+- Tested a clean install in a fresh venv. pip install -r requirements.txt and pip install -r requirements-dev.txt both succeed with no error. This machine runs Python 3.12.3, so the Python 3.14 wheel check was done against the PyPI file list, not by installing on 3.14 here.
+- Tested after the install. All 56 tests pass, 1 live Postgres test skipped. sample_logs/access.log gives 1000 lines parsed, 65 flagged.
+- Postgres is optional. The app runs on SQLite without it. The README now has a fallback. If pip still fails on psycopg, install psycopg[binary]==3.3.10 on its own first, or delete that one line from requirements.txt and install the rest.
+
+## 1.7.0, 8 Dec 2026
+
+- Hardened the backend, the alerts, and both dashboards. Added 16 security tests in tests/test_security.py. All 56 tests pass, 1 live Postgres test skipped.
+- Added security headers to every response in backend.py. Content-Security-Policy, X-Content-Type-Options nosniff, X-Frame-Options DENY, Referrer-Policy no-referrer, and Permissions-Policy.
+- Read endpoints now need the API key. /runs, /metrics, /incidents, /triage, and the rest give 401 without the X-API-Key header when a key is set.
+- The API key is no longer accepted in a query string or in a JSON body. It is accepted only as an X-API-Key header.
+- Fixed SQL injection through id values. A value like 1 OR 1=1 now gives 422. An id that does not exist gives 404.
+- Fixed stored cross site scripting. A log line with a script tag is stored, but it is served as JSON, never as HTML. The dashboards use textContent, never innerHTML.
+- Fixed path traversal in upload names. Names like ../../etc/passwd now give 400.
+- Fixed upload type bypass. Files ending in .jpg, .exe, .php, or .html, files with no extension, and double extensions like access.log.jpg now give 400.
+- Empty and binary uploads now give 400. Files over 50 MB now give 413. The 11th upload from one client in a minute now gives 429.
+- Fixed webhook SSRF in alerts.py. A webhook URL can no longer point at a private address, like 127.0.0.1, 10.0.0.5, 192.168.1.1, or the cloud metadata address 169.254.169.254. Only public https hosts are allowed. The host is resolved with DNS first, and redirects are not followed. WEBHOOK_ALLOWED_HOSTS in config.py can limit the hosts further.
+- Fixed stack traces in error replies. Bad JSON and bad log lines now give a clean 422 or 400 with no traceback text. Other unhandled errors give a plain 500 message.
+- The WebSocket feed at /ws now needs the API key when a key is set. It closes the connection without a valid key.
+- Removed the default Postgres password from .env.example. It now uses a change-me placeholder.
+- Malformed log lines no longer crash the upload. They give a 400 error.
+- Deleted all retrained model files in models/ at the user's word. They were made during live attack testing, and they changed the counts. With a retrained model present, access.log gave 73 flagged. With the models deleted, it gives 65 flagged again.
+- Fixed 3 tests that failed after the models were deleted. The tests now use a throwaway database, set in tests/conftest.py, so test runs no longer write into the real logs.db. The retrain test deletes the model files it creates, so later tests see the same counts. The SQL injection test no longer assumes run 1 is missing. The XSS test log line now uses an admin path, so the rule flags it without a retrained model.
+- Tested live on 8 Dec 2026 with a real uvicorn server. /health gave 200 with all 5 security headers. Upload of access.log gave 1000 total, 65 flagged, and 35 incidents. /metrics gave 200. /ws sent the hello message. A file over 50 MB gave 413. A .jpg upload gave 400. The home page loads.
+- Tested: sample_logs/access.log gives 1000 lines, 65 flagged, grouped into 35 incidents. HDFS gives 2000 lines, 165 flagged, precision 0.485, recall 1.000, F1 0.653. BGL gives 2000 lines, 218 flagged, precision 0.578, recall 0.319, F1 0.411. app.jsonl gives 200 lines, 11 flagged.
+
+## 1.6.0, 8 Dec 2026
+
+- Added a real website test. demo_site.py serves a small website on port 18080 and writes Apache style logs to demo_logs/demo_access.log. It has home, movies, search, login, error, and download pages. A wrong login gives 401. A secret path gives 404. The error page gives 500. The download is 950000 bytes.
+- Added run_demo_test.py. It starts the demo site, makes 45 real HTTP requests, then runs the detector on the demo log. The requests are 21 normal page loads, 14 failed logins from 203.0.113.99, 6 secret path scans from 198.51.100.7, 3 server errors, and 1 big download from 10.0.0.6. Normal requests come from 3 normal IPs, so they stay separate from the attacker IPs. The demo site reads X-Forwarded-For for the client IP, like a site behind a proxy.
+- Added fetch_website_logs.py. It downloads a log file from a URL with --url, or reads one from disk with --file, then runs the detector on it and writes output/anomalies.csv and output/report.txt. It refuses files over 50 MB.
+- Tested the demo end to end on 8 Dec 2026: 45 lines parsed, 0 skipped, 24 flagged. Rule flags: 24. Model flags: 1. Text model flags: 1. Security flags: 15. Baseline flags: 0. Autoencoder flags: 4. Brute force lines: 14. Admin path lines: 7. Server error lines: 3. Big download lines: 1. The 24 flagged lines are exactly the 24 attack and error lines. No normal page load was flagged.
+- Tested fetch_website_logs.py from a URL and from a file. Both gave 45 lines and 24 flagged.
+- Added 4 tests in tests/test_demo_site.py. All 40 tests pass, 1 live Postgres test skipped. Apache still gives 1000 lines and 65 flagged. HDFS still gives 2000 lines and 165 flagged, precision 0.485, recall 1.000, F1 0.653. BGL still gives 2000 lines and 218 flagged.
+- Fixed a demo flaw found by the first run. All requests came from 127.0.0.1, so the brute force IP tainted every line and all 45 lines were flagged. The demo now sends a different X-Forwarded-For IP for each kind of traffic.
+
+## 1.5.0, 8 Dec 2026
+
+- Added Postgres support next to SQLite. database.py picks Postgres when DATABASE_URL is set, else SQLite. All endpoints work the same on both. Runs, anomalies, incidents, and feedback use the same functions.
+- Added psycopg[binary]==3.2.6 to requirements.txt. No SQLAlchemy was added. The code uses plain SQL with a small adapter that changes ? to %s, SERIAL for ids, and ON CONFLICT DO NOTHING for Postgres.
+- Added DATABASE_URL, POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB, POSTGRES_HOST, and POSTGRES_PORT to config.py and .env.example. Added a postgres_url helper that builds the URL from the parts when DATABASE_URL is empty.
+- Added docker-compose support for Postgres. A db service runs postgres:16-alpine on a named volume called pgdata, with a pg_isready healthcheck. The api service waits for the database to be healthy and connects with DATABASE_URL.
+- Added migrate.py. It copies runs, anomalies, feedback, incidents, and incident members from a SQLite logs.db file into Postgres, then fixes the id counters so new rows do not clash.
+- Added 8 tests in tests/test_postgres.py. 7 run with SQLite and check the dialect, the URL builder, and the migration copy. 1 live test runs only when PG_TEST_URL is set.
+- Tested with a real Postgres server. All 8 Postgres tests pass, including the live test. A full upload, incident build, triage close, and feedback flow was run against Postgres. The migration was run from a SQLite file with 2 runs, 230 anomalies, and 168 incidents, and all rows arrived in Postgres with the same ids and totals. A new run after migration got id 3, so the counters work.
+- Tested with SQLite too. All 36 tests pass, 1 live Postgres test skipped. Apache still gives 1000 lines and 65 flagged. HDFS still gives 2000 lines and 165 flagged, precision 0.485, recall 1.000, F1 0.653. BGL still gives 2000 lines and 218 flagged.
+- Fixed 2 Postgres bugs found by the live test. psycopg has no executemany on a connection, so batch inserts now use a cursor. Postgres does not allow HAVING on a select alias, so the noise pair query now uses HAVING COUNT(*) >= 2.
+
+## 1.4.0, 8 Dec 2026
+
+- Added an autoencoder as a second model next to Isolation Forest. It is a small neural net with layers of 4, 2, and 4 nodes, built with sklearn MLPRegressor. No new dependency was added.
+- Added autoencoder.py with auto_result, auto_flags, and auto_scores. It trains on the run, rebuilds each line, and flags the top 5 percent of rebuild errors.
+- Wired it into detector.py check_df as auto_flag and auto_error. The combined anomaly now includes the autoencoder flag.
+- Each flagged line stores which models flagged it in a models column in the database. The React dashboard and static/index.html show a Models column in the flagged lines table, in the incident detail, and in the detail drawer, with Isolation Forest, TF-IDF, or Autoencoder. The stats endpoint returns a by_model count for each model.
+- Added evaluate.py output for the autoencoder alone, with precision, recall, and F1.
+- Added 4 tests in tests/test_autoencoder.py. All 29 tests pass.
+- Tested: sample_logs/access.log gives 1000 lines, 65 flagged, autoencoder flags 50, Isolation Forest flags 50, TF-IDF flags 26, grouped into 35 incidents. HDFS gives 2000 lines, 165 flagged, precision 0.485, recall 1.000, F1 0.653. The autoencoder alone on HDFS gives precision 0.800, recall 1.000, F1 0.889. BGL gives 2000 lines, 218 flagged, precision 0.578, recall 0.319, F1 0.411. The React build passes.
+
+## 1.3.0, 8 Dec 2026
+
+- Added alert triage. Every anomaly has triage_status, closing_reason, closed_by, and closed_at. Incidents now store closed_by and closed_at too.
+- Added backend endpoints GET /triage, GET /triage/summary, POST /anomalies/{id}/status, POST /anomalies/bulk-status, POST /triage/bulk-acknowledge, POST /triage/bulk-close, POST /incidents/bulk-acknowledge, and POST /incidents/bulk-close.
+- A close needs a reason from this list: True positive, Benign true positive, False positive, Needs more data. A close without a reason, or with a reason not on the list, gives a 400 error.
+- Added triage tabs with counts, checkboxes, bulk acknowledge and bulk close, a closing reason dropdown, and a closed by name box to the React dashboard and to static/index.html. The detail drawer shows the triage status, closing reason, who closed it, and when.
+- Added 3 tests in tests/test_triage.py. All 25 tests pass.
+- Tested: sample_logs/access.log gives 1000 lines, 57 flagged, and 29 incidents. Triage started at 57 open. After 1 acknowledge, 3 bulk acknowledges, 1 close, and 2 bulk closes, the counts were 50 open, 4 acknowledged, and 3 closed. The React build passes.
+
+## 1.2.0, 8 Dec 2026
+
+- Added incident grouping. Flagged lines that share a rule, template, and IP within 60 minutes become one incident, with a count, first seen, last seen, and a representative alert.
+- Added an incidents table and an incident_members table in database.py, with build_incidents_for_run, list_incidents, get_incident, set_incident_status, and delete_incident.
+- Added backend endpoints GET /incidents, GET /incidents/{id}, POST /incidents/{id}/acknowledge, POST /incidents/{id}/close, POST /incidents/{id}/ungroup, and POST /runs/{run_id}/incidents. Close needs a reason in the query string or in a JSON body.
+- Added an Incidents section to the React dashboard in frontend/ and to static/index.html, with expand and collapse, acknowledge, close with a reason, and ungroup.
+- Added 4 tests in tests/test_incidents.py. All 22 tests pass.
+- Tested: sample_logs/access.log gives 1000 lines, 57 flagged, and 29 incidents. The counts add up to 57.
+
+## 1.1.0, 8 Dec 2026
+
+- Added a React dashboard in frontend/, built with Vite and React, using Chart.js. It has stat cards, bar, donut, and line charts, a runs table, a flagged lines table with search, severity filter, and 50 rows per page, Real, Noise, and Unsure feedback on each row, a detail drawer with raw line and feedback buttons, Export CSV, and a live WebSocket feed with reconnect.
+- The Vite dev server binds to 127.0.0.1 on port 5173 and proxies API calls to the backend on port 8000.
+- The old page at static/index.html still works as a fallback.
+- Tested live: upload of sample_logs/access.log gave 1000 total and 57 flagged, shown in the React app through the Vite proxy. Feedback through the proxy works. WebSocket hello works.
+
+## 1.0.1, 8 Dec 2026
+
+- Added websockets to requirements.txt. Uvicorn had no WebSocket library, so /ws gave 404 and a warning. The live feed now works on a real server.
+- Added /favicon.ico, returns 204, so the browser log has no favicon 404.
+
+## 1.0.0, 8 Dec 2026
+
+- Fixed the redaction bug that broke HDFS parsing. HDFS now parses 2000 of 2000 lines again.
+- Added a BGL parser. BGL now parses 2000 of 2000 lines.
+- Fixed evaluate.py. It no longer crashes on files without a level column, and it uses the same check as the detector.
+- Fixed the baseline. It now uses only earlier hours, and flags a jump to 5 times the earlier mean.
+- Added one shared check in detector.py. The command line tool, the backend, and the live tail all use it.
+- Made retraining real. It trains one model per log format, records a test flag rate, and the detector loads the model for the format it is checking.
+- Added feedback use. A pair marked noise twice is no longer flagged.
+- Added a real time window to brute force. It counts failed logins in a 3 hour rolling window.
+- Added credential stuffing and password spray as separate security rules.
+- Set one big download threshold of 500000 bytes in rules, security, and reasons.
+- Saved alert dedup to alerts_seen.json, so it survives a restart. Webhook errors are logged.
+- Fixed /metrics to use COUNT and SUM in SQL.
+- Fixed the upload endpoint. A file over the size limit no longer leaves a temp file, and detector errors return 400.
+- Moved the API key to an X-API-Key header. It is also required on /retrain and /feedback when it is set.
+- Added indexes, batch inserts, foreign key checks, and anomaly checks to the database. Runs now page.
+- Fixed the dashboard. It uses textContent for log data, has error handling, WebSocket reconnect, a live badge that shows the real state, search, pagination, and an Unsure button.
+- Added a .env file, a .env loader, and wired the settings into the code.
+- Fixed Docker Compose. The Grafana mount no longer hides the dashboard provider, and the Dockerfile runs as a non-root user.
+- Added tests. 18 tests pass, including HDFS and BGL regression tests.
+- Pinned all requirements to exact versions.
+- Removed all code comments and blank lines from Python files.
+- Rewrote the README with verified numbers only.

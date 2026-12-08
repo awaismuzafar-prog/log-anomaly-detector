@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log Anomaly Detector</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>if (typeof Chart === "undefined") { var s = document.createElement("script"); s.src = "https://unpkg.com/chart.js@4.4.1/dist/chart.umd.min.js"; document.head.appendChild(s); }</script>
+<style>
+* { box-sizing: border-box; }
+:root { --bg: #0b1220; --surface: #111c2e; --surface2: #16233a; --border: #1e293b; --text: #e6edf3; --muted: #94a3b8; --teal: #14b8a6; --teal-dark: #0d9488; --sky: #38bdf8; --red: #ef4444; --amber: #f59e0b; --green: #22c55e; }
+body { margin: 0; font-family: Inter, system-ui, -apple-system, "Segoe UI", Arial, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+header { background: linear-gradient(135deg, #0b1220 0%, #0f2a2e 60%, #0d3b34 100%); padding: 20px 28px; display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid var(--teal); position: sticky; top: 0; z-index: 10; }
+header h1 { margin: 0; font-size: 24px; color: #fff; letter-spacing: -0.5px; }
+header h1 span { color: var(--teal); }
+header p { margin: 4px 0 0; color: #a7c4c0; font-size: 13px; }
+.live { background: #052e2b; color: #5eead4; border: 1px solid var(--teal); padding: 7px 14px; border-radius: 999px; font-size: 12px; font-weight: 700; letter-spacing: 1px; }
+.live.off { background: #450a0a; color: #fca5a5; border-color: #7f1d1d; }
+main { max-width: 1180px; margin: 0 auto; padding: 24px; }
+.upload { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; box-shadow: 0 8px 24px rgba(0,0,0,0.25); }
+.upload input[type=file] { background: #0b1220; border: 1px dashed #2dd4bf; padding: 12px; border-radius: 10px; color: #cbd5e1; flex: 1; min-width: 240px; }
+.upload input[type=password], .upload input[type=text] { background: #0b1220; color: var(--text); border: 1px solid #334155; border-radius: 10px; padding: 11px; }
+.btn { border: 0; border-radius: 10px; padding: 12px 20px; font-weight: 700; cursor: pointer; }
+.btn-primary { background: var(--teal); color: #042f2e; }
+.btn-primary:hover { background: #2dd4bf; }
+.btn-ghost { background: #1e293b; color: var(--text); border: 1px solid #334155; }
+#status { width: 100%; color: var(--muted); margin: 6px 0 0; }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin: 20px 0; }
+.stat { background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--teal); border-radius: 16px; padding: 20px; box-shadow: 0 8px 24px rgba(0,0,0,0.2); }
+.stat .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 1px; font-weight: 700; }
+.stat .value { font-size: 38px; font-weight: 800; color: #fff; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.stat .sub { color: var(--muted); font-size: 13px; margin-top: 4px; }
+.stat.red { border-left-color: var(--red); } .stat.red .value { color: #f87171; }
+.stat.amber { border-left-color: var(--amber); } .stat.amber .value { color: #fbbf24; }
+.stat.blue { border-left-color: var(--sky); } .stat.blue .value { color: var(--sky); }
+.charts { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; }
+.chart-card { background: #ffffff; color: #0f172a; border-radius: 16px; padding: 20px; box-shadow: 0 8px 24px rgba(0,0,0,0.25); }
+.chart-card h3 { margin: 0 0 4px; font-size: 17px; }
+.chart-card p { margin: 0 0 12px; color: #64748b; font-size: 13px; }
+canvas { max-height: 280px; }
+.section { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 20px; margin-top: 20px; overflow-x: auto; box-shadow: 0 8px 24px rgba(0,0,0,0.2); }
+.section h2 { margin: 0 0 12px; color: #fff; font-size: 19px; }
+.filters { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.filters input, .filters select { background: #0b1220; color: var(--text); border: 1px solid #475569; border-radius: 10px; padding: 10px; }
+table { border-collapse: collapse; width: 100%; margin-top: 12px; background: #fff; color: #0f172a; border-radius: 12px; overflow: hidden; }
+th, td { border-bottom: 1px solid #e2e8f0; padding: 11px; text-align: left; font-size: 13px; }
+th { background: #f1f5f9; text-transform: uppercase; font-size: 11px; letter-spacing: 1px; color: #475569; }
+tr:hover td { background: #f8fafc; }
+.mono { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 12px; }
+.badge { display: inline-block; padding: 4px 11px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+.badge-critical { background: #fee2e2; color: #b91c1c; }
+.badge-high { background: #ffedd5; color: #9a3412; }
+.badge-medium { background: #fef3c7; color: #92400e; }
+.badge-low { background: #ccfbf1; color: #0f766e; }
+.fb { padding: 7px 12px; border-radius: 999px; border: 1px solid #cbd5e1; background: #fff; cursor: pointer; font-size: 12px; font-weight: 600; }
+.fb:hover { background: #f0fdfa; border-color: var(--teal); }
+.fb:disabled { background: #e2e8f0; color: #64748b; cursor: default; }
+.pager { display: flex; gap: 10px; align-items: center; margin-top: 12px; }
+@media (max-width: 760px) { .stats { grid-template-columns: repeat(2, 1fr); } .charts { grid-template-columns: 1fr; } main { padding: 14px; } header { padding: 14px; } }
+</style>
+</head>
+<body>
+<header>
+<div>
+<h1>Log <span>Anomaly</span> Detector</h1>
+<p>Find attacks, errors, and strange lines in your logs, fast.</p>
+</div>
+<div class="live off" id="liveBadge">LIVE OFFLINE</div>
+</header>
+<main>
+<div class="upload">
+<input type="file" id="file" accept=".log,.txt,.jsonl,.json,.csv">
+<input type="password" id="apiKey" placeholder="API key, only if set" autocomplete="off">
+<button class="btn btn-primary" id="checkBtn">Check log</button>
+<button class="btn btn-ghost" id="exportBtn">Export CSV</button>
+<p id="status">Upload a log file, like sample_logs/access.log or data/HDFS_2k.log. Do not upload an image or PDF.</p>
+</div>
+<div class="stats">
+<div class="stat blue"><div class="label">Total lines</div><div class="value" id="total">0</div><div class="sub">Lines checked in this run</div></div>
+<div class="stat red"><div class="label">Flagged</div><div class="value" id="flagged">0</div><div class="sub">Lines that looked strange</div></div>
+<div class="stat amber"><div class="label">Flag rate</div><div class="value" id="rate">0%</div><div class="sub">Flagged out of total</div></div>
+<div class="stat"><div class="label">Critical</div><div class="value" id="critical">0</div><div class="sub">Needs a check now</div></div>
+</div>
+<div class="charts">
+<div class="chart-card"><h3>Top bad IPs</h3><p>Which IPs had the most flagged lines.</p><canvas id="ipChart"></canvas></div>
+<div class="chart-card"><h3>Flagged by severity</h3><p>How serious are the flagged lines.</p><canvas id="sevChart"></canvas></div>
+</div>
+<div class="section">
+<h2>Runs</h2>
+<div id="runsEmpty">No runs yet. Upload a log to see your first run.</div>
+<table>
+<tr><th>ID</th><th>File</th><th>Format</th><th>Total</th><th>Flagged</th><th>Time</th><th></th></tr>
+<tbody id="runs"></tbody>
+</table>
+<div class="pager"><button class="fb" id="runsPrev">Previous</button><span id="runsPage"></span><button class="fb" id="runsNext">Next</button></div>
+</div>
+<div class="section">
+<h2>Incidents</h2>
+<p id="incidentInfo">No incidents yet. Upload a log to group its flagged lines.</p>
+<div class="filters">
+<label>Closing reason: <select id="closeReason"><option value="">Pick a reason</option></select></label>
+<label>Closed by: <input id="closedBy" placeholder="Your name"></label>
+</div>
+<table>
+<tr><th>ID</th><th>Rule</th><th>IP</th><th>Count</th><th>First seen</th><th>Last seen</th><th>Status</th><th></th></tr>
+<tbody id="incidents"></tbody>
+</table>
+<div id="incidentDetail"></div>
+</div>
+<div class="section">
+<h2>Flagged lines</h2>
+<p>Triage: pick a reason before you close an alert. A close without a reason is refused.</p>
+<div class="filters" id="triageTabs"></div>
+<div class="filters">
+<label>Closing reason: <select id="closeReason2"><option value="">Pick a reason</option></select></label>
+<label>Closed by: <input id="closedBy2" placeholder="Your name"></label>
+<button class="fb" id="bulkAckBtn">Bulk acknowledge</button>
+<button class="fb" id="bulkCloseBtn">Bulk close</button>
+<span id="selectedCount"></span>
+</div>
+<div class="filters">
+<label>Search: <input id="filterText" placeholder="IP, path, status, or reason"></label>
+<label>Severity: <select id="filterSev"><option value="">All severities</option><option>critical</option><option>high</option><option>medium</option></select></label>
+<span id="count"></span>
+</div>
+<table>
+<tr><th></th><th>IP</th><th>Path</th><th>Status</th><th>Severity</th><th>Reason</th><th>Models</th><th>Triage</th><th>Feedback</th></tr>
+<tbody id="anomalies"></tbody>
+</table>
+<div class="pager"><button class="fb" id="pagePrev">Previous</button><span id="pageInfo"></span><button class="fb" id="pageNext">Next</button></div>
+</div>
+</main>
+<script>
+let current = [];
+let ipChart = null, sevChart = null;
+let currentRun = null;
+let page = 0;
+let runsPage = 0;
+let triageTab = 'all';
+let triageSummary = null;
+let selectedIds = [];
+const closingReasons = ['True positive', 'Benign true positive', 'False positive', 'Needs more data'];
+const PAGE_SIZE = 50;
+function setText(id, value) { document.getElementById(id).textContent = value; }
+function cell(value, cls) { const td = document.createElement('td'); td.textContent = value; if (cls) td.className = cls; return td; }
+function setLive(on) { const b = document.getElementById('liveBadge'); b.textContent = on ? 'LIVE' : 'LIVE OFFLINE'; b.classList.toggle('off', !on); }
+function apiKey() { return (document.getElementById('apiKey').value || sessionStorage.getItem('apiKey') || '').trim(); }
+function apiHeaders(extra) { const h = Object.assign({}, extra || {}); const k = apiKey(); if (k) h['X-API-Key'] = k; return h; }
+async function fetchJson(url, options) {
+  const opts = Object.assign({}, options || {});
+  opts.headers = apiHeaders(opts.headers);
+  const res = await fetch(url, opts);
+  if (!res.ok) { const data = await res.json().catch(() => ({})); throw new Error(data.detail || ('Request failed: ' + res.status)); }
+  return res.json();
+}
+async function loadRuns() {
+  try {
+    const runs = await fetchJson('/runs?limit=20&offset=' + (runsPage * 20));
+    document.getElementById('runsEmpty').style.display = runs.length ? 'none' : 'block';
+    const body = document.getElementById('runs');
+    body.textContent = '';
+    runs.forEach(r => {
+      const tr = document.createElement('tr');
+      tr.appendChild(cell(r.id)); tr.appendChild(cell(r.filename)); tr.appendChild(cell(r.format)); tr.appendChild(cell(r.total)); tr.appendChild(cell(r.flagged)); tr.appendChild(cell(r.created_at));
+      const td = document.createElement('td');
+      const btn = document.createElement('button'); btn.className = 'fb'; btn.textContent = 'View'; btn.addEventListener('click', () => showRun(r.id));
+      td.appendChild(btn); tr.appendChild(td); body.appendChild(tr);
+    });
+    setText('runsPage', 'Page ' + (runsPage + 1));
+    if (runs.length && !currentRun) showRun(runs[0].id);
+  } catch (e) { setText('status', 'Error loading runs: ' + e.message); }
+}
+let expandedIncident = null;
+async function loadIncidents(id) {
+  try {
+    const list = await fetchJson('/incidents?run_id=' + id + '&limit=100&offset=0');
+    setText('incidentInfo', list.length ? list.length + ' incidents group the flagged lines in this run. Same rule, same IP, and same template within 60 minutes is one incident.' : 'No incidents yet. Upload a log to group its flagged lines.');
+    const body = document.getElementById('incidents');
+    body.textContent = '';
+    list.forEach(inc => {
+      const tr = document.createElement('tr');
+      tr.appendChild(cell(inc.id)); tr.appendChild(cell(inc.rule)); tr.appendChild(cell(inc.ip, 'mono')); tr.appendChild(cell(inc.count)); tr.appendChild(cell(inc.first_seen, 'mono')); tr.appendChild(cell(inc.last_seen, 'mono'));
+      const sevTd = document.createElement('td'); const span = document.createElement('span'); span.className = 'badge badge-medium'; span.textContent = inc.status + (inc.status === 'closed' && inc.closing_reason ? ' ' + inc.closing_reason : ''); sevTd.appendChild(span); tr.appendChild(sevTd);
+      const td = document.createElement('td');
+      const expandBtn = document.createElement('button'); expandBtn.className = 'fb'; expandBtn.textContent = expandedIncident === inc.id ? 'Collapse' : 'Expand'; expandBtn.addEventListener('click', () => toggleIncident(inc.id)); td.appendChild(expandBtn); td.appendChild(document.createTextNode(' '));
+      const ackBtn = document.createElement('button'); ackBtn.className = 'fb'; ackBtn.textContent = 'Acknowledge'; ackBtn.addEventListener('click', () => incidentAction(inc.id, 'acknowledge')); td.appendChild(ackBtn); td.appendChild(document.createTextNode(' '));
+      const closeBtn = document.createElement('button'); closeBtn.className = 'fb'; closeBtn.textContent = 'Close'; closeBtn.addEventListener('click', () => incidentAction(inc.id, 'close')); td.appendChild(closeBtn); td.appendChild(document.createTextNode(' '));
+      const unBtn = document.createElement('button'); unBtn.className = 'fb'; unBtn.textContent = 'Ungroup'; unBtn.addEventListener('click', () => incidentAction(inc.id, 'ungroup')); td.appendChild(unBtn);
+      tr.appendChild(td); body.appendChild(tr);
+    });
+  } catch (e) { setText('status', 'Error loading incidents: ' + e.message); }
+}
+async function toggleIncident(id) {
+  const detail = document.getElementById('incidentDetail');
+  if (expandedIncident === id) { expandedIncident = null; detail.textContent = ''; loadIncidents(currentRun); return; }
+  try {
+    const data = await fetchJson('/incidents/' + id);
+    expandedIncident = id;
+    detail.textContent = '';
+    const title = document.createElement('p'); title.textContent = 'Grouped badge: ' + data.count + ' similar alerts in incident ' + id + '.'; detail.appendChild(title);
+    data.anomalies.forEach(a => { const p = document.createElement('p'); p.textContent = a.ip + ' ' + a.path + ' ' + a.status + ' ' + a.reason + ' [' + (a.models || '') + ']'; detail.appendChild(p); });
+    loadIncidents(currentRun);
+  } catch (e) { setText('status', 'Error loading incident: ' + e.message); }
+}
+function fillReasonSelects() {
+  ['closeReason', 'closeReason2'].forEach(id => {
+    const sel = document.getElementById(id);
+    closingReasons.forEach(r => { const o = document.createElement('option'); o.value = r; o.textContent = r; sel.appendChild(o); });
+  });
+}
+async function loadTriageSummary(id) {
+  try {
+    triageSummary = await fetchJson('/triage/summary?run_id=' + id);
+    renderTriageTabs();
+  } catch (e) { triageSummary = null; }
+}
+function renderTriageTabs() {
+  const counts = triageSummary ? triageSummary.anomalies : { all: current.length, open: 0, acknowledged: 0, closed: 0 };
+  const wrap = document.getElementById('triageTabs');
+  wrap.textContent = '';
+  ['all', 'open', 'acknowledged', 'closed'].forEach(t => {
+    const b = document.createElement('button'); b.className = 'fb';
+    b.textContent = (t === 'all' ? 'All' : t[0].toUpperCase() + t.slice(1)) + ' (' + (counts[t] || 0) + ')';
+    b.addEventListener('click', () => { triageTab = t; page = 0; renderAnomalies(); });
+    wrap.appendChild(b); wrap.appendChild(document.createTextNode(' '));
+  });
+}
+async function setAnomalyStatus(id, status) {
+  const reason = document.getElementById('closeReason2').value;
+  const closedBy = document.getElementById('closedBy2').value.trim();
+  if (status === 'closed' && !reason) { setText('status', 'Pick a closing reason first.'); return; }
+  try {
+    await fetchJson('/anomalies/' + id + '/status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status, closing_reason: reason, closed_by: closedBy }) });
+    setText('status', 'Alert ' + id + ' ' + status + '.');
+    showRun(currentRun);
+  } catch (e) { setText('status', 'Error updating alert: ' + e.message); }
+}
+async function bulkTriage(action) {
+  if (!selectedIds.length) { setText('status', 'Tick at least one alert first.'); return; }
+  const reason = document.getElementById('closeReason2').value;
+  const closedBy = document.getElementById('closedBy2').value.trim();
+  if (action === 'close' && !reason) { setText('status', 'Pick a closing reason first.'); return; }
+  try {
+    const url = action === 'close' ? '/triage/bulk-close' : '/triage/bulk-acknowledge';
+    const data = await fetchJson(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: selectedIds, closing_reason: reason, closed_by: closedBy }) });
+    setText('status', data.updated + ' alerts ' + (action === 'close' ? 'closed' : 'acknowledged') + '.');
+    selectedIds = [];
+    showRun(currentRun);
+  } catch (e) { setText('status', 'Error updating alerts: ' + e.message); }
+}
+async function incidentAction(id, action) {
+  try {
+    let options = { method: 'POST' };
+    if (action === 'close') {
+      const reason = document.getElementById('closeReason').value;
+      const closedBy = document.getElementById('closedBy').value.trim();
+      if (!reason) { setText('status', 'Pick a closing reason first.'); return; }
+      options = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason, closed_by: closedBy }) };
+    }
+    await fetchJson('/incidents/' + id + '/' + action, options);
+    setText('status', 'Incident ' + id + ' ' + (action === 'ungroup' ? 'ungrouped' : action === 'close' ? 'closed' : 'acknowledged') + '.');
+    if (action === 'ungroup') expandedIncident = null;
+    loadIncidents(currentRun);
+  } catch (e) { setText('status', 'Error updating incident: ' + e.message); }
+}
+async function showRun(id) {
+  currentRun = id; page = 0; selectedIds = [];
+  try {
+    const data = await fetchJson('/runs/' + id + '?limit=1000&offset=0');
+    current = data.anomalies;
+    setText('total', String(data.run.total)); setText('flagged', String(data.run.flagged));
+    setText('rate', Math.round(100 * data.run.flagged / Math.max(1, data.run.total)) + '%');
+    setText('critical', String(current.filter(a => a.severity === 'critical').length));
+    renderAnomalies();
+    loadIncidents(id);
+    loadTriageSummary(id);
+    const stats = await fetchJson('/runs/' + id + '/stats');
+    drawCharts(stats);
+  } catch (e) { setText('status', 'Error loading run: ' + e.message); }
+}
+function filteredList() {
+  const q = document.getElementById('filterText').value.toLowerCase();
+  const sev = document.getElementById('filterSev').value;
+  return current.filter(a => (!sev || a.severity === sev) && (triageTab === 'all' || (a.triage_status || 'open') === triageTab) && (!q || [a.ip, a.path, String(a.status), a.reason].join(' ').toLowerCase().includes(q)));
+}
+function renderAnomalies() {
+  const list = filteredList();
+  const totalPages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+  if (page >= totalPages) page = totalPages - 1;
+  const slice = list.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  const body = document.getElementById('anomalies');
+  body.textContent = '';
+  setText('count', 'Showing ' + (list.length ? (page * PAGE_SIZE + 1) : 0) + ' to ' + Math.min(list.length, (page + 1) * PAGE_SIZE) + ' of ' + list.length);
+  setText('pageInfo', 'Page ' + (page + 1) + ' of ' + totalPages);
+  setText('selectedCount', selectedIds.length ? selectedIds.length + ' selected' : '');
+  slice.forEach(a => {
+    const tr = document.createElement('tr');
+    const checkTd = document.createElement('td'); const check = document.createElement('input'); check.type = 'checkbox'; check.checked = selectedIds.includes(a.id); check.addEventListener('change', () => { selectedIds = selectedIds.includes(a.id) ? selectedIds.filter(x => x !== a.id) : [...selectedIds, a.id]; renderAnomalies(); }); checkTd.appendChild(check); tr.appendChild(checkTd);
+    tr.appendChild(cell(a.ip, 'mono')); tr.appendChild(cell(a.path, 'mono')); tr.appendChild(cell(a.status));
+    const sevTd = document.createElement('td'); const span = document.createElement('span'); span.className = 'badge badge-' + a.severity; span.textContent = a.severity; sevTd.appendChild(span); tr.appendChild(sevTd);
+    tr.appendChild(cell(a.reason));
+    tr.appendChild(cell(a.models || ''));
+    tr.appendChild(cell((a.triage_status || 'open') + (a.triage_status === 'closed' && a.closing_reason ? ' ' + a.closing_reason : '')));
+    const td = document.createElement('td');
+    ['real', 'noise', 'unsure'].forEach(v => { const b = document.createElement('button'); b.className = 'fb'; b.textContent = v[0].toUpperCase() + v.slice(1); b.addEventListener('click', () => feedback(a.id, v, b)); td.appendChild(b); td.appendChild(document.createTextNode(' ')); });
+    const ackBtn = document.createElement('button'); ackBtn.className = 'fb'; ackBtn.textContent = 'Acknowledge'; ackBtn.addEventListener('click', () => setAnomalyStatus(a.id, 'acknowledged')); td.appendChild(ackBtn); td.appendChild(document.createTextNode(' '));
+    const closeBtn = document.createElement('button'); closeBtn.className = 'fb'; closeBtn.textContent = 'Close'; closeBtn.addEventListener('click', () => setAnomalyStatus(a.id, 'closed')); td.appendChild(closeBtn);
+    tr.appendChild(td); body.appendChild(tr);
+  });
+}
+async function feedback(id, verdict, btn) {
+  try {
+    btn.disabled = true;
+    await fetchJson('/feedback/' + id + '?verdict=' + verdict, { method: 'POST' });
+    setText('status', 'Saved: anomaly ' + id + ' is ' + verdict + '.');
+  } catch (e) { setText('status', 'Error saving feedback: ' + e.message); btn.disabled = false; }
+}
+function drawCharts(stats) {
+  if (typeof Chart === 'undefined') { setText('status', 'Charts need internet for Chart.js. The tables below still work.'); return; }
+  if (ipChart) ipChart.destroy();
+  if (sevChart) sevChart.destroy();
+  ipChart = new Chart(document.getElementById('ipChart'), { type: 'bar', data: { labels: stats.top_ips.map(x => x.ip), datasets: [{ label: 'Flagged lines', data: stats.top_ips.map(x => x.n), backgroundColor: '#14b8a6', borderRadius: 6 }] }, options: { plugins: { legend: { display: false } } } });
+  sevChart = new Chart(document.getElementById('sevChart'), { type: 'doughnut', data: { labels: stats.by_severity.map(x => x.severity), datasets: [{ data: stats.by_severity.map(x => x.n), backgroundColor: ['#ef4444', '#f59e0b', '#14b8a6', '#38bdf8'] }] }, options: { cutout: '55%' } });
+}
+async function upload() {
+  const input = document.getElementById('file');
+  if (!input.files[0]) { setText('status', 'Pick a file first.'); return; }
+  const form = new FormData();
+  form.append('file', input.files[0]);
+  setText('status', 'Checking... This can take a few seconds for large files.');
+  try {
+    const res = await fetch('/upload', { method: 'POST', body: form });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'Upload failed.');
+    setText('status', 'Done. Run ' + data.run_id + ': ' + data.flagged + ' flagged out of ' + data.total + '. Alerts: ' + data.alerts.length + '.');
+    loadRuns(); showRun(data.run_id);
+  } catch (e) { setText('status', 'Error: ' + e.message); }
+}
+function exportCSV() {
+  const list = filteredList();
+  if (!list.length) return;
+  const rows = [['ip','path','status','severity','reason','models'], ...list.map(a => [a.ip, a.path, a.status, a.severity, a.reason, a.models || ''])];
+  const csv = rows.map(r => r.map(x => '"' + String(x).replace(/"/g, '""') + '"').join(',')).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+  a.download = 'anomalies.csv';
+  a.click();
+}
+function connectWs() {
+  const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const k = apiKey(); const ws = new WebSocket(wsProtocol + '//' + window.location.host + '/ws' + (k ? ('?api_key=' + encodeURIComponent(k)) : ''));
+  ws.onopen = () => setLive(true);
+  ws.onclose = () => { setLive(false); setTimeout(connectWs, 5000); };
+  ws.onerror = () => { setLive(false); };
+  ws.onmessage = (event) => {
+    try {
+      const msg = JSON.parse(event.data);
+      if (msg.type === 'new_run') { setText('status', 'Live: new run ' + msg.run_id + ', ' + msg.flagged + ' flagged out of ' + msg.total + '.'); loadRuns(); showRun(msg.run_id); }
+    } catch (e) { setText('status', 'Error reading live update.'); }
+  };
+}
+document.getElementById('apiKey').value = sessionStorage.getItem('apiKey') || '';
+document.getElementById('apiKey').addEventListener('input', (e) => sessionStorage.setItem('apiKey', e.target.value));
+document.getElementById('checkBtn').addEventListener('click', upload);
+document.getElementById('exportBtn').addEventListener('click', exportCSV);
+document.getElementById('bulkAckBtn').addEventListener('click', () => bulkTriage('acknowledge'));
+document.getElementById('bulkCloseBtn').addEventListener('click', () => bulkTriage('close'));
+fillReasonSelects();
+renderTriageTabs();
+document.getElementById('filterText').addEventListener('input', () => { page = 0; renderAnomalies(); });
+document.getElementById('filterSev').addEventListener('change', () => { page = 0; renderAnomalies(); });
+document.getElementById('pagePrev').addEventListener('click', () => { if (page > 0) { page--; renderAnomalies(); } });
+document.getElementById('pageNext').addEventListener('click', () => { page++; renderAnomalies(); });
+document.getElementById('runsPrev').addEventListener('click', () => { if (runsPage > 0) { runsPage--; loadRuns(); } });
+document.getElementById('runsNext').addEventListener('click', () => { runsPage++; loadRuns(); });
+loadRuns();
+connectWs();
+</script>
+</body>
+</html>
