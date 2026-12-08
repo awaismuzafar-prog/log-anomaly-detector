@@ -5,6 +5,7 @@ on:
       - 'log-anomaly-detector-v21.zip'
 permissions:
   contents: write
+  workflows: write
 jobs:
   restore:
     runs-on: ubuntu-latest
