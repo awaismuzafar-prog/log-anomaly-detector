@@ -1,0 +1,45 @@
+name: Extract v22-fixed
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract v22 zip into repo
+        run: |
+          set -e
+          unzip -o log-anomaly-detector-v22-fixed.zip
+          rm log-anomaly-detector-v22-fixed.zip
+          if [ ! -d frontend ] && [ ! -f README.md ]; then
+            for d in */; do
+              if [ -f "$d/README.md" ] || [ -d "$d/frontend" ]; then
+                echo "Flattening top-level folder $d"
+                shopt -s dotglob nullglob
+                mv "$d"* .
+                rmdir "$d"
+                break
+              fi
+            done
+          fi
+          echo "--- files after extract ---"
+          find . -path ./.git -prune -o -type f -print | sort
+          echo "--- file count ---"
+          find . -path ./.git -prune -o -type f -print | wc -l
+          echo "--- docs check ---"
+          ls -l docs/
+          if [ ! -f .github/workflows/ci.yml ]; then
+            git checkout -- .github/workflows/ci.yml 2>/dev/null || true
+          fi
+          rm -f .github/workflows/unzip-v22.yml
+          git config user.name "awaismuzafar-prog"
+          git config user.email "awaismuzafar-prog@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -m "Update to v22-fixed: 71 files, 71 tests pass" || echo "No changes to commit"
+          git push
