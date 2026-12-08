@@ -1,0 +1,38 @@
+name: Extract Windows fix zip
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract zip and commit files
+        run: |
+          set -e
+          unzip -l log-anomaly-detector-v22-windows-fix.zip
+          rm -rf /tmp/extracted
+          mkdir -p /tmp/extracted
+          unzip -o log-anomaly-detector-v22-windows-fix.zip -d /tmp/extracted
+          ls -la /tmp/extracted
+          SRC=/tmp/extracted
+          if [ "$(find /tmp/extracted -mindepth 1 -maxdepth 1 -type f | wc -l)" = "0" ]; then
+            DIRS=$(find /tmp/extracted -mindepth 1 -maxdepth 1 -type d)
+            if [ "$(echo "$DIRS" | wc -l)" = "1" ]; then SRC="$DIRS"; fi
+          fi
+          echo "Source dir: $SRC"
+          ls -la "$SRC"
+          rsync -a --exclude='/docs' --exclude='/.venv' --exclude='/__pycache__' --exclude='/node_modules' --exclude='/dist' --exclude='/models' --exclude='/output' --exclude='/logs' --exclude='/.env' --exclude='/logs.db' --exclude='/log-anomaly-detector-v22-windows-fix.zip' "$SRC"/ ./
+          echo "docs folder (must be unchanged):"
+          ls -lh docs/
+          git status --short
+          rm -f log-anomaly-detector-v22-windows-fix.zip
+          rm -f .github/workflows/extract-windows-fix.yml
+          git config user.name "awaismuzafar-prog"
+          git config user.email "awaismuzafar-prog@users.noreply.github.com"
+          git add -A
+          git status --short
+          if git diff --cached --quiet; then echo "No changes to commit"; exit 0; fi
+          git commit -m "Update to v1.8.2 Windows CI fix: threadpool_limits(1), HDFS test range 155-185, new HDFS precision/recall test, 72 tests"
+          git push
