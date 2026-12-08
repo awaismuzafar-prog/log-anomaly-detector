@@ -1,26 +1,18 @@
-name: Restore ci.yml
+name: Show ci.yml
 on:
   push:
     paths:
-      - 'log-anomaly-detector-v21.zip'
+      - '.github/workflows/restore.yml'
 permissions:
-  contents: write
-  workflows: write
+  contents: read
 jobs:
-  restore:
+  show:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Restore ci.yml from zip
+      - name: Show ci.yml from zip
         run: |
           unzip -o log-anomaly-detector-v21.zip ".github/workflows/ci.yml"
-          rm -f log-anomaly-detector-v21.zip
-          rm -f .github/workflows/restore.yml
-          ls -l .github/workflows/ci.yml
-          echo "FILE_COUNT=$(find . -type f -not -path './.git/*' | wc -l)"
-          git config user.name "awaismuzafar-prog"
-          git config user.email "awaismuzafar-prog@users.noreply.github.com"
-          git add -A
-          git status --short
-          git commit -m "Restore .github/workflows/ci.yml from v21" || echo "nothing to commit"
-          git push
+          echo "===== BEGIN ci.yml ====="
+          cat .github/workflows/ci.yml
+          echo "===== END ci.yml ====="
