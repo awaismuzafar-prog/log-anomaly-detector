@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.1, 8 Dec 2026
+
+- Fixed the CI failure on Windows. The CI job on windows-latest failed on the pytest step on every run since CI was created, while ubuntu-latest passed on every run with the same code. The GitHub log for the failing step is not readable without repo auth, it only says exit code 1, so the exact failing test could not be read from the log. Two real Windows risks were fixed, and CI now reports the failing test by name.
+- Fixed alerts.webhook_allowed in alerts.py. It called socket.getaddrinfo for every host, even for a plain IP address, so the webhook check needed live DNS on every call. It now checks a plain IP address directly with ipaddress, and it only calls getaddrinfo for a real hostname. The SSRF rules are unchanged: http is refused, and private, loopback, link-local, multicast, reserved, and unspecified addresses are refused. Only public https hosts pass.
+- CI now runs pytest -v with --tb=short and --junitxml=pytest.xml, so the log names each passing and failing test. On failure it uploads pytest.xml as an artifact, so the failing test can be read without repo auth on the log. The matrix now has fail-fast false, so the Ubuntu result still shows when Windows fails. PYTHONUTF8 is set to 1, so Python on Windows reads and writes UTF-8 like it does on Linux.
+- Tested after the fix. All 71 tests pass, 1 live Postgres test skipped. sample_logs/access.log gives 1000 lines, 65 flagged. HDFS gives 2000 lines, 165 flagged, precision 0.485, recall 1.000, F1 0.653. The demo website test still gives 45 parsed and 24 flagged.
+
 ## 1.8.0, 8 Dec 2026
 
 - Added saved searches. Save a search by name from either dashboard. It stores the search text, severity, triage tab, and time range in the database. Load it with one click, or delete it. Endpoints are GET /searches, POST /searches, GET /searches/{id}, and DELETE /searches/{id}. Added 5 tests in tests/test_saved_searches.py.
