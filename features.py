@@ -29,7 +29,7 @@ def add_features(df):
     df["ip_3h_fails"] = [int(sum(fail_hour.get((ip, hour - k), 0) for k in range(3))) for ip, hour in zip(df["ip"], df["hour"])]
     df["size_log"] = np.log1p(df["size"].clip(lower=0))
     return df
-def explain(row):
+def explain(row, big_size=BIG_SIZE):
     reasons = []
     if "level" in row and row["level"] in ("WARN", "ERROR", "FATAL"):
         reasons.append(f"log level {row['level']}")
@@ -39,7 +39,7 @@ def explain(row):
         reasons.append("admin or secret path")
     if row["ip_fails"] >= 5:
         reasons.append(f"{int(row['ip_fails'])} failed logins from this IP")
-    if row["size"] > BIG_SIZE:
+    if row["size"] > big_size:
         reasons.append(f"very big response {row['size']} bytes")
     if row["status"] == 404 and row["path_len"] > 30:
         reasons.append("long path that was not found")

@@ -78,8 +78,107 @@ def init_db():
     _exec(conn, "CREATE TABLE IF NOT EXISTS incident_members (incident_id INTEGER, anomaly_id INTEGER, PRIMARY KEY (incident_id, anomaly_id), FOREIGN KEY (incident_id) REFERENCES incidents (id), FOREIGN KEY (anomaly_id) REFERENCES anomalies (id))")
     _exec(conn, "CREATE INDEX IF NOT EXISTS idx_incidents_run ON incidents (run_id)")
     _exec(conn, "CREATE INDEX IF NOT EXISTS idx_incidents_status ON incidents (status)")
+    _exec(conn, "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)")
+    _exec(conn, "CREATE TABLE IF NOT EXISTS saved_searches (id " + idc + ", name TEXT, query TEXT DEFAULT '', severity TEXT DEFAULT '', triage_status TEXT DEFAULT '', from_time TEXT DEFAULT '', to_time TEXT DEFAULT '', created_at TEXT DEFAULT " + nowd + ")")
     conn.commit()
     conn.close()
+def get_setting(key, default):
+    try:
+        conn = get_db()
+    except Exception:
+        return default
+    try:
+        row = _exec(conn, "SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    except Exception:
+        return default
+    finally:
+        conn.close()
+    if row is None:
+        return default
+    return row["value"]
+def set_setting(key, value):
+    conn = get_db()
+    if is_postgres():
+        _exec(conn, "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", (key, str(value)))
+    else:
+        _exec(conn, "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, str(value)))
+    conn.commit()
+    conn.close()
+def get_model_settings():
+    from config import CONTAMINATION, RETENTION_DAYS
+    from features import BIG_SIZE
+    try:
+        contamination = float(get_setting("contamination", CONTAMINATION))
+    except (TypeError, ValueError):
+        contamination = CONTAMINATION
+    try:
+        big_size = int(get_setting("big_size", BIG_SIZE))
+    except (TypeError, ValueError):
+        big_size = BIG_SIZE
+    try:
+        retention_days = int(get_setting("retention_days", RETENTION_DAYS))
+    except (TypeError, ValueError):
+        retention_days = RETENTION_DAYS
+    if not 0.01 <= contamination <= 0.5:
+        contamination = CONTAMINATION
+    if big_size < 0:
+        big_size = BIG_SIZE
+    if retention_days < 0 or retention_days > 365:
+        retention_days = RETENTION_DAYS
+    return {"contamination": contamination, "big_size": big_size, "retention_days": retention_days}
+def save_search(name, query="", severity="", triage_status="", from_time="", to_time=""):
+    name = str(name or "").strip()
+    if not name:
+        raise ValueError("A name is required to save a search.")
+    if len(name) > 100:
+        raise ValueError("Name must be 100 characters or less.")
+    conn = get_db()
+    search_id = _insert_id(conn, "INSERT INTO saved_searches (name, query, severity, triage_status, from_time, to_time) VALUES (?, ?, ?, ?, ?, ?)", (name, str(query or ""), str(severity or ""), str(triage_status or ""), str(from_time or ""), str(to_time or "")))
+    conn.commit()
+    conn.close()
+    return get_search(search_id)
+def list_searches():
+    conn = get_db()
+    rows = _exec(conn, "SELECT * FROM saved_searches ORDER BY id DESC").fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+def get_search(search_id):
+    conn = get_db()
+    row = _exec(conn, "SELECT * FROM saved_searches WHERE id = ?", (search_id,)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+def delete_search(search_id):
+    conn = get_db()
+    row = _exec(conn, "SELECT id FROM saved_searches WHERE id = ?", (search_id,)).fetchone()
+    if row is None:
+        conn.close()
+        return False
+    _exec(conn, "DELETE FROM saved_searches WHERE id = ?", (search_id,))
+    conn.commit()
+    conn.close()
+    return True
+def delete_old_runs(days):
+    if days is None or int(days) <= 0:
+        return {"runs": 0, "anomalies": 0, "incidents": 0}
+    from datetime import timedelta
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=int(days))).isoformat(timespec="seconds")
+    conn = get_db()
+    old = _exec(conn, "SELECT id FROM runs WHERE created_at < ?", (cutoff,)).fetchall()
+    run_ids = [int(r["id"]) for r in old]
+    if not run_ids:
+        conn.close()
+        return {"runs": 0, "anomalies": 0, "incidents": 0}
+    placeholders = ", ".join(["?"] * len(run_ids))
+    anomaly_count = _exec(conn, "SELECT COUNT(*) AS n FROM anomalies WHERE run_id IN (" + placeholders + ")", run_ids).fetchone()["n"]
+    incident_count = _exec(conn, "SELECT COUNT(*) AS n FROM incidents WHERE run_id IN (" + placeholders + ")", run_ids).fetchone()["n"]
+    _exec(conn, "DELETE FROM incident_members WHERE incident_id IN (SELECT id FROM incidents WHERE run_id IN (" + placeholders + "))", run_ids)
+    _exec(conn, "DELETE FROM feedback WHERE anomaly_id IN (SELECT id FROM anomalies WHERE run_id IN (" + placeholders + "))", run_ids)
+    _exec(conn, "DELETE FROM incidents WHERE run_id IN (" + placeholders + ")", run_ids)
+    _exec(conn, "DELETE FROM anomalies WHERE run_id IN (" + placeholders + ")", run_ids)
+    _exec(conn, "DELETE FROM runs WHERE id IN (" + placeholders + ")", run_ids)
+    conn.commit()
+    conn.close()
+    return {"runs": len(run_ids), "anomalies": int(anomaly_count), "incidents": int(incident_count)}
 def save_feedback(anomaly_id, verdict):
     conn = get_db()
     row = _exec(conn, "SELECT id FROM anomalies WHERE id = ?", (anomaly_id,)).fetchone()
@@ -209,7 +308,7 @@ def bulk_anomaly_status(ids, status, closing_reason="", closed_by=""):
         if result is not None:
             updated.append(result)
     return updated
-def list_triage(status=None, run_id=None, limit=20, offset=0):
+def list_triage(status=None, run_id=None, limit=20, offset=0, from_time=None, to_time=None):
     query = "SELECT a.*, r.filename AS filename FROM anomalies a JOIN runs r ON r.id = a.run_id"
     params = []
     clauses = []
@@ -226,7 +325,29 @@ def list_triage(status=None, run_id=None, limit=20, offset=0):
     conn = get_db()
     rows = _exec(conn, query, params).fetchall()
     conn.close()
-    return [dict(r) for r in rows]
+    return _filter_by_time([dict(r) for r in rows], from_time, to_time)
+def _parse_range_bound(value):
+    if value is None or str(value).strip() == "":
+        return None
+    from incidents import parse_time
+    return parse_time(str(value).strip())
+def _filter_by_time(rows, from_time=None, to_time=None):
+    start = _parse_range_bound(from_time)
+    end = _parse_range_bound(to_time)
+    if start is None and end is None:
+        return rows
+    from incidents import parse_time
+    kept = []
+    for row in rows:
+        when = parse_time(row.get("time", ""))
+        if when is None:
+            continue
+        if start is not None and when < start:
+            continue
+        if end is not None and when > end:
+            continue
+        kept.append(row)
+    return kept
 def triage_summary(run_id=None):
     conn = get_db()
     def counts(table, status_col):
@@ -279,7 +400,7 @@ def list_runs(limit=20, offset=0):
     rows = _exec(conn, "SELECT * FROM runs ORDER BY id DESC LIMIT ? OFFSET ?", (limit, offset)).fetchall()
     conn.close()
     return [dict(r) for r in rows]
-def get_run(run_id, limit=1000, offset=0):
+def get_run(run_id, limit=1000, offset=0, from_time=None, to_time=None):
     conn = get_db()
     run = _exec(conn, "SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
     if run is None:
@@ -288,4 +409,5 @@ def get_run(run_id, limit=1000, offset=0):
     total = _exec(conn, "SELECT COUNT(*) AS n FROM anomalies WHERE run_id = ?", (run_id,)).fetchone()["n"]
     rows = _exec(conn, "SELECT * FROM anomalies WHERE run_id = ? ORDER BY id LIMIT ? OFFSET ?", (run_id, limit, offset)).fetchall()
     conn.close()
-    return {"run": dict(run), "total_anomalies": int(total), "anomalies": [dict(r) for r in rows]}
+    filtered = _filter_by_time([dict(r) for r in rows], from_time, to_time)
+    return {"run": dict(run), "total_anomalies": int(total), "anomalies": filtered}

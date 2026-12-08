@@ -1,11 +1,4 @@
 # Log Anomaly Detector
-## Thesis
-
-- [Thesis (PDF)](docs/Log_Anomaly_Detector_Thesis.pdf)
-- [Research Paper (PDF)](docs/Log_Anomaly_Detector_Research_Paper.pdf)
-
-The thesis is 26 pages and the research paper is 8 pages, with the verified results from v21.
-
 
 This tool reads server logs and flags strange lines. It finds failed logins, server errors, scans for secret paths, big downloads, and lines that look different from the rest.
 
@@ -53,7 +46,9 @@ Each line is checked in this order:
 
 Private data is redacted before it is stored. Email addresses, passwords, tokens, Bearer keys, and card numbers are replaced. Card numbers must be 4 groups of 4 digits.
 
-The web page shows total lines, flagged lines, flag rate, and critical count. It has a bar chart of the top bad IPs and a donut chart by severity. You can search by IP, path, status, or reason, filter by severity, and page through the flagged lines. Each line has Real, Noise, and Unsure buttons. You can export the filtered lines as CSV.
+The web page shows total lines, flagged lines, flag rate, and critical count. It has a bar chart of the top bad IPs and a donut chart by severity. You can search by IP, path, status, or reason, filter by severity, and page through the flagged lines. Each line has Real, Noise, and Unsure buttons. You can export the filtered lines as CSV. Pick a from and to time to see only the flagged lines in that time range. Save a search by name to reuse it later, and delete it when you do not need it.
+
+The Model tuning panel lets you change the Isolation Forest contamination and the big download threshold. Save it, and the next upload uses the new values. It also holds the retention setting and buttons to test email alerts and delete old runs now.
 
 The backend has a live WebSocket feed at /ws. When a new run is ready, open dashboards update at once. It also has a health check at /health and Prometheus metrics at /metrics.
 
@@ -71,11 +66,15 @@ To retrain on a schedule, run `python scheduler.py`. It retrains daily at 3am by
 
 ## Settings
 
-Copy .env.example to .env and change the values. The settings are LOG_LEVEL, LOG_DB_PATH, DATABASE_URL, POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB, POSTGRES_HOST, POSTGRES_PORT, MAX_UPLOAD_MB, CONTAMINATION, RETRAIN_HOUR, API_KEY, and LOG_ALERT_WEBHOOK. Leave DATABASE_URL empty to use SQLite. Set it to a Postgres URL to use Postgres.
+Copy .env.example to .env and change the values. The settings are LOG_LEVEL, LOG_DB_PATH, DATABASE_URL, POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB, POSTGRES_HOST, POSTGRES_PORT, MAX_UPLOAD_MB, CONTAMINATION, RETRAIN_HOUR, API_KEY, LOG_ALERT_WEBHOOK, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM, ALERT_EMAIL_TO, SMTP_USE_TLS, and RETENTION_DAYS. Leave DATABASE_URL empty to use SQLite. Set it to a Postgres URL to use Postgres.
 
 If API_KEY is set, send it as an X-API-Key header on every endpoint, including the read endpoints, /upload, /retrain, and /feedback. The key is not accepted in a query string or in a JSON body. The WebSocket feed at /ws also needs the key. If it is empty, the endpoints stay open.
 
 If LOG_ALERT_WEBHOOK is set, alerts are sent to that Slack, Discord, or Teams webhook. Alerts are deduped by rule and IP for one hour. The dedup list is saved in alerts_seen.json, so it survives a restart.
+
+If SMTP_HOST, SMTP_FROM, and ALERT_EMAIL_TO are set, an email goes out when a high or critical severity incident is created. One email per incident, deduped for one hour. Use POST /alerts/test-email to check the setup. It sends nothing when SMTP is not set.
+
+Runs older than RETENTION_DAYS are deleted on each upload. The default is 30 days. Set it to 0 to turn auto delete off. POST /maintenance/cleanup deletes old runs by hand. It takes an optional days value in the JSON body.
 
 ## Postgres
 
@@ -105,7 +104,7 @@ The app runs on http://127.0.0.1:8000, Prometheus on http://127.0.0.1:9090, and 
 
 ## Verified numbers
 
-Checked on 8 Dec 2026, Python 3.12, with the pinned requirements. All 56 tests pass with SQLite. The live Postgres test is skipped unless PG_TEST_URL is set. The psycopg pin was raised to 3.3.10 on 8 Dec 2026, because 3.2.6 has no wheel for Python 3.14 and pip failed with no matching distribution found. All other pins already have Python 3.13 and 3.14 wheels.
+Checked on 8 Dec 2026, Python 3.12, with the pinned requirements. All 71 tests pass with SQLite. The live Postgres test is skipped unless PG_TEST_URL is set. The psycopg pin was raised to 3.3.10 on 8 Dec 2026, because 3.2.6 has no wheel for Python 3.14 and pip failed with no matching distribution found. All other pins already have Python 3.13 and 3.14 wheels.
 
 - sample_logs/access.log: 1000 lines parsed, 65 flagged, grouped into 35 incidents. Autoencoder flags: 50. Isolation Forest flags: 50. TF-IDF flags: 26.
 - sample_logs/app.jsonl: 200 lines parsed, 11 flagged.
@@ -116,7 +115,7 @@ Run `python evaluate.py data/HDFS_2k.log` to check the HDFS numbers yourself.
 
 ## Security
 
-Checked on 8 Dec 2026, after the hardening step. All 56 tests pass. 16 of them are security tests in tests/test_security.py. A live server was also checked. The home page loads. The upload of access.log gave 1000 total and 65 flagged. A file over 50 MB was refused with 413. A .jpg upload was refused with 400. The WebSocket sent the hello message.
+Checked on 8 Dec 2026, after the hardening step. All 71 tests pass. 16 of them are security tests in tests/test_security.py. A live server was also checked. The home page loads. The upload of access.log gave 1000 total and 65 flagged. A file over 50 MB was refused with 413. A .jpg upload was refused with 400. The WebSocket sent the hello message.
 
 These problems were found and fixed.
 
@@ -218,6 +217,6 @@ python tail_logs.py /var/log/nginx/access.log
 - demo_site.py: a small demo website that logs real HTTP requests in Apache format.
 - fetch_website_logs.py: downloads a log file from a URL or reads one from disk, then runs the detector on it.
 - run_demo_test.py: starts the demo site, makes 45 real requests, and runs the detector on the demo log.
-- tests/: 57 tests for parsers, redaction, baseline, incidents, triage, autoencoder, Postgres, the demo site, security, and the backend. 56 pass with SQLite. The live Postgres test runs only when PG_TEST_URL is set.
+- tests/: 72 tests for parsers, redaction, baseline, incidents, triage, autoencoder, Postgres, the demo site, security, saved searches, email alerts, settings, and the backend. 71 pass with SQLite. The live Postgres test runs only when PG_TEST_URL is set.
 - monitoring/: Prometheus config and a Grafana dashboard.
 - static/index.html: the dashboard page.

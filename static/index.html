@@ -86,6 +86,19 @@ tr:hover td { background: #f8fafc; }
 <div class="chart-card"><h3>Flagged by severity</h3><p>How serious are the flagged lines.</p><canvas id="sevChart"></canvas></div>
 </div>
 <div class="section">
+<h2>Model tuning</h2>
+<p>Change how strict the checks are. The next upload uses the new values.</p>
+<div class="filters">
+<label>Isolation Forest contamination (0.01 to 0.5): <input type="number" id="tuneContamination" step="0.01" min="0.01" max="0.5" value="0.05"></label>
+<label>Big download threshold in bytes: <input type="number" id="tuneBigSize" step="1000" min="0" value="500000"></label>
+<label>Keep runs for this many days (0 turns auto delete off): <input type="number" id="tuneRetention" step="1" min="0" max="365" value="30"></label>
+<button class="btn btn-primary" id="saveTuningBtn">Save settings</button>
+<button class="fb" id="testEmailBtn">Test email alert</button>
+<button class="fb" id="cleanupBtn">Delete old runs now</button>
+</div>
+<p id="tuningMsg"></p>
+</div>
+<div class="section">
 <h2>Runs</h2>
 <div id="runsEmpty">No runs yet. Upload a log to see your first run.</div>
 <table>
@@ -110,6 +123,11 @@ tr:hover td { background: #f8fafc; }
 <div class="section">
 <h2>Flagged lines</h2>
 <p>Triage: pick a reason before you close an alert. A close without a reason is refused.</p>
+<div class="filters">
+<label>Save this search as: <input id="searchName" placeholder="Name for this search"></label>
+<button class="fb" id="saveSearchBtn">Save search</button>
+<span id="savedSearches"></span>
+</div>
 <div class="filters" id="triageTabs"></div>
 <div class="filters">
 <label>Closing reason: <select id="closeReason2"><option value="">Pick a reason</option></select></label>
@@ -121,6 +139,10 @@ tr:hover td { background: #f8fafc; }
 <div class="filters">
 <label>Search: <input id="filterText" placeholder="IP, path, status, or reason"></label>
 <label>Severity: <select id="filterSev"><option value="">All severities</option><option>critical</option><option>high</option><option>medium</option></select></label>
+<label>From: <input type="datetime-local" id="filterFrom"></label>
+<label>To: <input type="datetime-local" id="filterTo"></label>
+<button class="fb" id="applyTimeBtn">Apply time range</button>
+<button class="fb" id="clearTimeBtn">Clear time range</button>
 <span id="count"></span>
 </div>
 <table>
@@ -202,6 +224,68 @@ async function toggleIncident(id) {
     loadIncidents(currentRun);
   } catch (e) { setText('status', 'Error loading incident: ' + e.message); }
 }
+async function loadSavedSearches() {
+  try {
+    const list = await fetchJson('/searches');
+    const wrap = document.getElementById('savedSearches');
+    wrap.textContent = '';
+    list.forEach(s => {
+      const loadBtn = document.createElement('button'); loadBtn.className = 'fb'; loadBtn.textContent = s.name;
+      loadBtn.addEventListener('click', () => applySearch(s)); wrap.appendChild(loadBtn); wrap.appendChild(document.createTextNode(' '));
+      const delBtn = document.createElement('button'); delBtn.className = 'fb'; delBtn.textContent = 'Delete';
+      delBtn.addEventListener('click', async () => { try { await fetchJson('/searches/' + s.id, { method: 'DELETE' }); setText('status', 'Search deleted.'); loadSavedSearches(); } catch (e) { setText('status', 'Error deleting search: ' + e.message); } }); wrap.appendChild(delBtn); wrap.appendChild(document.createTextNode(' '));
+    });
+  } catch (e) { setText('status', 'Error loading saved searches: ' + e.message); }
+}
+async function saveSearch() {
+  const name = document.getElementById('searchName').value.trim();
+  if (!name) { setText('status', 'Give the search a name first.'); return; }
+  try {
+    await fetchJson('/searches', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, query: document.getElementById('filterText').value, severity: document.getElementById('filterSev').value, triage_status: triageTab, from_time: document.getElementById('filterFrom').value, to_time: document.getElementById('filterTo').value }) });
+    document.getElementById('searchName').value = '';
+    setText('status', 'Search saved.');
+    loadSavedSearches();
+  } catch (e) { setText('status', 'Error saving search: ' + e.message); }
+}
+function applySearch(s) {
+  document.getElementById('filterText').value = s.query || '';
+  document.getElementById('filterSev').value = s.severity || '';
+  document.getElementById('filterFrom').value = s.from_time || '';
+  document.getElementById('filterTo').value = s.to_time || '';
+  triageTab = s.triage_status || 'all';
+  page = 0;
+  if (currentRun) showRun(currentRun);
+}
+async function loadSettings() {
+  try {
+    const data = await fetchJson('/settings');
+    document.getElementById('tuneContamination').value = data.contamination;
+    document.getElementById('tuneBigSize').value = data.big_size;
+    document.getElementById('tuneRetention').value = data.retention_days;
+  } catch (e) { setText('tuningMsg', 'Could not load settings.'); }
+}
+async function saveSettings() {
+  try {
+    const data = await fetchJson('/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contamination: Number(document.getElementById('tuneContamination').value), big_size: Number(document.getElementById('tuneBigSize').value), retention_days: Number(document.getElementById('tuneRetention').value) }) });
+    document.getElementById('tuneContamination').value = data.contamination;
+    document.getElementById('tuneBigSize').value = data.big_size;
+    document.getElementById('tuneRetention').value = data.retention_days;
+    setText('tuningMsg', 'Saved. The next upload uses these values.');
+  } catch (e) { setText('tuningMsg', 'Could not save. Check the values.'); }
+}
+async function testEmail() {
+  try {
+    const data = await fetchJson('/alerts/test-email', { method: 'POST' });
+    setText('tuningMsg', data.message || 'Done.');
+  } catch (e) { setText('tuningMsg', 'Could not test email.'); }
+}
+async function runCleanup() {
+  try {
+    const data = await fetchJson('/maintenance/cleanup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
+    setText('tuningMsg', 'Cleanup done. Removed ' + (data.runs || 0) + ' old runs.');
+    loadRuns();
+  } catch (e) { setText('tuningMsg', 'Could not run cleanup.'); }
+}
 function fillReasonSelects() {
   ['closeReason', 'closeReason2'].forEach(id => {
     const sel = document.getElementById(id);
@@ -266,7 +350,12 @@ async function incidentAction(id, action) {
 async function showRun(id) {
   currentRun = id; page = 0; selectedIds = [];
   try {
-    const data = await fetchJson('/runs/' + id + '?limit=1000&offset=0');
+    const params = new URLSearchParams({ limit: 1000, offset: 0 });
+    const from = document.getElementById('filterFrom').value;
+    const to = document.getElementById('filterTo').value;
+    if (from) params.set('from_time', from);
+    if (to) params.set('to_time', to);
+    const data = await fetchJson('/runs/' + id + '?' + params);
     current = data.anomalies;
     setText('total', String(data.run.total)); setText('flagged', String(data.run.flagged));
     setText('rate', Math.round(100 * data.run.flagged / Math.max(1, data.run.total)) + '%');
@@ -332,7 +421,7 @@ async function upload() {
     const res = await fetch('/upload', { method: 'POST', body: form });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'Upload failed.');
-    setText('status', 'Done. Run ' + data.run_id + ': ' + data.flagged + ' flagged out of ' + data.total + '. Alerts: ' + data.alerts.length + '.');
+    setText('status', 'Done. Run ' + data.run_id + ': ' + data.flagged + ' flagged out of ' + data.total + '. Alerts: ' + data.alerts.length + '. Emails sent: ' + (data.emails_sent || 0) + '.');
     loadRuns(); showRun(data.run_id);
   } catch (e) { setText('status', 'Error: ' + e.message); }
 }
@@ -365,8 +454,16 @@ document.getElementById('checkBtn').addEventListener('click', upload);
 document.getElementById('exportBtn').addEventListener('click', exportCSV);
 document.getElementById('bulkAckBtn').addEventListener('click', () => bulkTriage('acknowledge'));
 document.getElementById('bulkCloseBtn').addEventListener('click', () => bulkTriage('close'));
+document.getElementById('saveSearchBtn').addEventListener('click', saveSearch);
+document.getElementById('saveTuningBtn').addEventListener('click', saveSettings);
+document.getElementById('testEmailBtn').addEventListener('click', testEmail);
+document.getElementById('cleanupBtn').addEventListener('click', runCleanup);
+document.getElementById('applyTimeBtn').addEventListener('click', () => { page = 0; if (currentRun) showRun(currentRun); });
+document.getElementById('clearTimeBtn').addEventListener('click', () => { document.getElementById('filterFrom').value = ''; document.getElementById('filterTo').value = ''; page = 0; if (currentRun) showRun(currentRun); });
 fillReasonSelects();
 renderTriageTabs();
+loadSettings();
+loadSavedSearches();
 document.getElementById('filterText').addEventListener('input', () => { page = 0; renderAnomalies(); });
 document.getElementById('filterSev').addEventListener('change', () => { page = 0; renderAnomalies(); });
 document.getElementById('pagePrev').addEventListener('click', () => { if (page > 0) { page--; renderAnomalies(); } });

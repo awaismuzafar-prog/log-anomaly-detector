@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.8.0, 8 Dec 2026
+
+- Added saved searches. Save a search by name from either dashboard. It stores the search text, severity, triage tab, and time range in the database. Load it with one click, or delete it. Endpoints are GET /searches, POST /searches, GET /searches/{id}, and DELETE /searches/{id}. Added 5 tests in tests/test_saved_searches.py.
+- Added a time range picker to both dashboards. Pick a from and to time to filter the flagged lines in a run. The filter also works on GET /runs/{id} and GET /triage with from_time and to_time. On access.log, 09:00 to 12:00 gives 26 flagged lines, and 16:00 to 18:00 gives 13.
+- Added email alerts. Set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM, and ALERT_EMAIL_TO in .env. When a high or critical severity incident is created, one email goes out per incident, deduped for one hour. The upload reply now reports emails_sent. POST /alerts/test-email sends a test email, and it reports configured false and sends nothing when SMTP is not set. Added 4 tests in tests/test_email_alerts.py.
+- Added a model tuning panel to both dashboards. Change the Isolation Forest contamination (0.01 to 0.5) and the big download threshold in bytes, then save. The next upload uses the new values. Retraining uses the saved contamination too. Endpoints are GET /settings and POST /settings. Bad values give 400. On access.log, contamination 0.1 with a 1000 byte threshold gives 946 flagged, and the defaults give 65 again.
+- Added data retention. Runs older than RETENTION_DAYS are deleted on each upload. The default is 30 days. Set it to 0 to turn auto delete off. POST /maintenance/cleanup deletes old runs by hand and reports how many runs, anomalies, and incidents it removed. Added 6 tests in tests/test_settings.py, covering settings, the time range, and retention.
+- All 71 tests pass, 1 live Postgres test skipped. sample_logs/access.log gives 1000 lines, 65 flagged, grouped into 35 incidents. HDFS gives 2000 lines, 165 flagged, precision 0.485, recall 1.000, F1 0.653. The demo website test still gives 45 parsed and 24 flagged. The React build passes.
+
 ## 1.7.1, 8 Dec 2026
 
 - Fixed the pip install failure on Python 3.14. psycopg[binary] went from 3.2.6 to 3.3.10 in requirements.txt. Version 3.2.6 has no wheel for Python 3.14, so pip failed with no matching distribution found. Version 3.3.10 has wheels for Python 3.10 to 3.14, including Windows. No other pin changed. All other pinned versions already have Python 3.13 and 3.14 wheels.

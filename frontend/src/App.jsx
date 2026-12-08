@@ -13,6 +13,12 @@ export default function App() {
   const [live, setLive] = useState(false)
   const [search, setSearch] = useState("")
   const [severity, setSeverity] = useState("")
+  const [fromTime, setFromTime] = useState("")
+  const [toTime, setToTime] = useState("")
+  const [savedSearches, setSavedSearches] = useState([])
+  const [searchName, setSearchName] = useState("")
+  const [tuning, setTuning] = useState({ contamination: 0.05, big_size: 500000, retention_days: 30 })
+  const [tuningMsg, setTuningMsg] = useState("")
   const [page, setPage] = useState(0)
   const [drawer, setDrawer] = useState(null)
   const [saved, setSaved] = useState("")
@@ -24,6 +30,10 @@ export default function App() {
   const [apiKey, setApiKey] = useState(() => sessionStorage.getItem("apiKey") || "")
   const apiKeyRef = useRef("")
   useEffect(() => { apiKeyRef.current = apiKey }, [apiKey])
+  const fromTimeRef = useRef("")
+  const toTimeRef = useRef("")
+  useEffect(() => { fromTimeRef.current = fromTime }, [fromTime])
+  useEffect(() => { toTimeRef.current = toTime }, [toTime])
   const [triageTab, setTriageTab] = useState("all")
   const [triageSummary, setTriageSummary] = useState(null)
   const [selected, setSelected] = useState([])
@@ -57,9 +67,79 @@ export default function App() {
       setTriageSummary(null)
     }
   }, [])
+  const loadSettings = useCallback(async () => {
+    try {
+      const res = await fetch("/settings", { headers: apiKeyRef.current ? { "X-API-Key": apiKeyRef.current } : {} })
+      if (res.ok) setTuning(await res.json())
+    } catch (e) { void e }
+  }, [])
+  const loadSavedSearches = useCallback(async () => {
+    try {
+      const res = await fetch("/searches", { headers: apiKeyRef.current ? { "X-API-Key": apiKeyRef.current } : {} })
+      if (res.ok) setSavedSearches(await res.json())
+    } catch (e) { void e }
+  }, [])
+  async function saveSearch() {
+    if (!searchName.trim()) { setStatus("Give the search a name first."); return }
+    try {
+      const res = await fetch("/searches", { method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, apiKeyRef.current ? { "X-API-Key": apiKeyRef.current } : {}), body: JSON.stringify({ name: searchName, query: search, severity, triage_status: triageTab, from_time: fromTime, to_time: toTime }) })
+      if (!res.ok) { setStatus("Error: could not save that search."); return }
+      setSearchName("")
+      setStatus("Search saved.")
+      loadSavedSearches()
+    } catch (e) { setStatus("Error: could not save that search.") }
+  }
+  async function applySearch(s) {
+    setSearch(s.query || "")
+    setSeverity(s.severity || "")
+    setTriageTab(s.triage_status || "all")
+    setFromTime(s.from_time || "")
+    setToTime(s.to_time || "")
+    setPage(0)
+    if (run) {
+      fromTimeRef.current = s.from_time || ""
+      toTimeRef.current = s.to_time || ""
+      showRun(run.id)
+    }
+  }
+  async function deleteSearch(id) {
+    try {
+      const res = await fetch(`/searches/${id}`, { method: "DELETE", headers: apiKeyRef.current ? { "X-API-Key": apiKeyRef.current } : {} })
+      if (!res.ok) { setStatus("Error: could not delete that search."); return }
+      setStatus("Search deleted.")
+      loadSavedSearches()
+    } catch (e) { setStatus("Error: could not delete that search.") }
+  }
+  async function saveTuning() {
+    try {
+      const res = await fetch("/settings", { method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, apiKeyRef.current ? { "X-API-Key": apiKeyRef.current } : {}), body: JSON.stringify({ contamination: Number(tuning.contamination), big_size: Number(tuning.big_size), retention_days: Number(tuning.retention_days) }) })
+      if (!res.ok) { setTuningMsg("Could not save. Check the values."); return }
+      const data = await res.json()
+      setTuning(data)
+      setTuningMsg("Saved. The next upload uses these values.")
+    } catch (e) { setTuningMsg("Could not save. Is the backend running?") }
+  }
+  async function testEmail() {
+    try {
+      const res = await fetch("/alerts/test-email", { method: "POST", headers: apiKeyRef.current ? { "X-API-Key": apiKeyRef.current } : {} })
+      const data = await res.json()
+      setTuningMsg(data.message || "Done.")
+    } catch (e) { setTuningMsg("Could not test email. Is the backend running?") }
+  }
+  async function runCleanup() {
+    try {
+      const res = await fetch("/maintenance/cleanup", { method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, apiKeyRef.current ? { "X-API-Key": apiKeyRef.current } : {}), body: JSON.stringify({}) })
+      const data = await res.json()
+      setTuningMsg(`Cleanup done. Removed ${data.runs || 0} old runs.`)
+      loadRuns()
+    } catch (e) { setTuningMsg("Could not run cleanup. Is the backend running?") }
+  }
   const showRun = useCallback(async (id) => {
     try {
-      const res = await fetch(`/runs/${id}?limit=1000&offset=0`, { headers: apiKeyRef.current ? { "X-API-Key": apiKeyRef.current } : {} })
+      const params = new URLSearchParams({ limit: 1000, offset: 0 })
+      if (fromTimeRef.current) params.set("from_time", fromTimeRef.current)
+      if (toTimeRef.current) params.set("to_time", toTimeRef.current)
+      const res = await fetch(`/runs/${id}?${params}`, { headers: apiKeyRef.current ? { "X-API-Key": apiKeyRef.current } : {} })
       const data = await res.json()
       setRun(data.run)
       setAnomalies(data.anomalies)
@@ -75,10 +155,12 @@ export default function App() {
     }
   }, [loadIncidents, loadTriageSummary])
   useEffect(() => {
+    loadSettings()
+    loadSavedSearches()
     loadRuns().then((data) => {
       if (data.length) showRun(data[0].id)
     })
-  }, [loadRuns, showRun])
+  }, [loadRuns, showRun, loadSettings, loadSavedSearches])
   useEffect(() => {
     let timer = null
     let closed = false
@@ -126,7 +208,7 @@ export default function App() {
       const res = await fetch("/upload", { method: "POST", body: form, headers: apiKeyRef.current ? { "X-API-Key": apiKeyRef.current } : {} })
       const data = await res.json()
       if (data.run_id) {
-        setStatus(`Done. Run ${data.run_id}: ${data.flagged} flagged out of ${data.total}. Alerts: ${data.alerts.length}.`)
+        setStatus(`Done. Run ${data.run_id}: ${data.flagged} flagged out of ${data.total}. Alerts: ${data.alerts.length}. Emails sent: ${data.emails_sent || 0}.`)
         await loadRuns()
         await showRun(data.run_id)
       } else {
@@ -268,6 +350,19 @@ export default function App() {
         </div>
         <div className="chart-card wide"><h3>Flagged lines over time</h3><p>Flagged and total lines per run.</p><Line data={lineData} />{stats && stats.by_model ? <p>Models in this run: {stats.by_model.map((x) => `${x.model} ${x.n}`).join(", ")}.</p> : null}</div>
         <div className="section">
+          <h2>Model tuning</h2>
+          <p>Change how strict the checks are. The next upload uses the new values.</p>
+          <div className="filters">
+            <label>Isolation Forest contamination (0.01 to 0.5): <input type="number" step="0.01" min="0.01" max="0.5" value={tuning.contamination} onChange={(e) => setTuning({ ...tuning, contamination: e.target.value })} /></label>
+            <label>Big download threshold in bytes: <input type="number" step="1000" min="0" value={tuning.big_size} onChange={(e) => setTuning({ ...tuning, big_size: e.target.value })} /></label>
+            <label>Keep runs for this many days (0 turns auto delete off): <input type="number" step="1" min="0" max="365" value={tuning.retention_days} onChange={(e) => setTuning({ ...tuning, retention_days: e.target.value })} /></label>
+            <button className="btn btn-primary" onClick={saveTuning}>Save settings</button>
+            <button className="fb" onClick={testEmail}>Test email alert</button>
+            <button className="fb" onClick={runCleanup}>Delete old runs now</button>
+          </div>
+          {tuningMsg ? <p>{tuningMsg}</p> : null}
+        </div>
+        <div className="section">
           <h2>Runs</h2>
           {runs.length === 0 ? <p>No scans yet. Upload a log to see your first anomalies.</p> : null}
           <table>
@@ -328,6 +423,16 @@ export default function App() {
           <h2>Flagged lines</h2>
           <p>Triage: pick a reason before you close an alert. A close without a reason is refused.</p>
           <div className="filters">
+            <label>Save this search as: <input value={searchName} onChange={(e) => setSearchName(e.target.value)} placeholder="Name for this search" /></label>
+            <button className="fb" onClick={saveSearch}>Save search</button>
+            {savedSearches.map((s) => (
+              <span key={s.id}>
+                <button className="fb" onClick={() => applySearch(s)}>{esc(s.name)}</button>
+                <button className="fb" onClick={() => deleteSearch(s.id)}>Delete</button>
+              </span>
+            ))}
+          </div>
+          <div className="filters">
             {["all", "open", "acknowledged", "closed"].map((t) => (
               <button key={t} className="fb" onClick={() => { setTriageTab(t); setPage(0) }}>{t === "all" ? "All" : t[0].toUpperCase() + t.slice(1)} ({triageCounts[t] ?? 0})</button>
             ))}
@@ -341,6 +446,10 @@ export default function App() {
           <div className="filters">
             <label>Search: <input value={search} onChange={(e) => { setSearch(e.target.value); setPage(0) }} placeholder="IP, path, status, or reason" /></label>
             <label>Severity: <select value={severity} onChange={(e) => { setSeverity(e.target.value); setPage(0) }}><option value="">All severities</option><option>critical</option><option>high</option><option>medium</option></select></label>
+            <label>From: <input type="datetime-local" value={fromTime} onChange={(e) => { setFromTime(e.target.value); setPage(0) }} /></label>
+            <label>To: <input type="datetime-local" value={toTime} onChange={(e) => { setToTime(e.target.value); setPage(0) }} /></label>
+            <button className="fb" onClick={() => { if (run) showRun(run.id) }}>Apply time range</button>
+            <button className="fb" onClick={() => { setFromTime(""); setToTime(""); fromTimeRef.current = ""; toTimeRef.current = ""; if (run) showRun(run.id) }}>Clear time range</button>
             <span>{filtered.length ? `Showing ${page * PAGE + 1} to ${Math.min(filtered.length, page * PAGE + PAGE)} of ${filtered.length}` : "No flagged lines match this filter."}</span>
           </div>
           <table>

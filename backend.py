@@ -11,6 +11,7 @@ import database
 from alerts import make_alerts
 from config import API_KEY, BASE_DIR, MAX_UPLOAD_MB
 from detector import check_df, parse_log
+from email_alerts import send_high_severity_incident_emails, smtp_configured, send_email_alert
 from logging_config import setup_logging
 from parsers import detect_format
 logger = setup_logging()
@@ -83,7 +84,18 @@ def run_detector(path, filename):
     run_id = database.save_run(filename, fmt, len(df), len(bad), bad)
     incidents = database.build_incidents_for_run(run_id)
     alerts = make_alerts(df)
-    return run_id, fmt, len(df), len(bad), alerts, len(incidents or [])
+    emails_sent = 0
+    try:
+        emails_sent = send_high_severity_incident_emails(run_id, incidents)
+    except Exception as exc:
+        logger.warning(f"Email alerts failed: {exc}")
+    try:
+        retention = database.get_model_settings()["retention_days"]
+        if retention:
+            database.delete_old_runs(retention)
+    except Exception as exc:
+        logger.warning(f"Retention cleanup failed: {exc}")
+    return run_id, fmt, len(df), len(bad), alerts, len(incidents or []), emails_sent
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "log-anomaly-detector"}
@@ -123,7 +135,7 @@ async def upload(request: Request, file: UploadFile = File(...), x_api_key: str 
         with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
             tmp.write(content)
             tmp_path = tmp.name
-        run_id, fmt, total, flagged, alerts, incident_count = run_detector(tmp_path, clean_name)
+        run_id, fmt, total, flagged, alerts, incident_count, emails_sent = run_detector(tmp_path, clean_name)
     except HTTPException:
         raise
     except Exception as exc:
@@ -132,7 +144,90 @@ async def upload(request: Request, file: UploadFile = File(...), x_api_key: str 
         if tmp_path:
             Path(tmp_path).unlink(missing_ok=True)
     await broadcast({"type": "new_run", "run_id": run_id, "filename": clean_name, "total": total, "flagged": flagged, "incidents": incident_count})
-    return {"run_id": run_id, "format": fmt, "total": total, "flagged": flagged, "alerts": alerts, "incidents": incident_count}
+    return {"run_id": run_id, "format": fmt, "total": total, "flagged": flagged, "alerts": alerts, "incidents": incident_count, "emails_sent": emails_sent}
+@app.get("/settings")
+def get_settings(x_api_key: str = Header(default="")):
+    require_api_key(x_api_key)
+    return database.get_model_settings()
+@app.post("/settings")
+def save_settings(payload: dict | None = None, x_api_key: str = Header(default="")):
+    require_api_key(x_api_key)
+    payload = payload or {}
+    current = database.get_model_settings()
+    if "contamination" in payload and payload["contamination"] is not None:
+        try:
+            value = float(payload["contamination"])
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="Contamination must be a number between 0.01 and 0.5.")
+        if not 0.01 <= value <= 0.5:
+            raise HTTPException(status_code=400, detail="Contamination must be a number between 0.01 and 0.5.")
+        database.set_setting("contamination", value)
+        current["contamination"] = value
+    if "big_size" in payload and payload["big_size"] is not None:
+        try:
+            value = int(payload["big_size"])
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="Big download threshold must be a whole number of bytes, 0 or more.")
+        if value < 0:
+            raise HTTPException(status_code=400, detail="Big download threshold must be a whole number of bytes, 0 or more.")
+        database.set_setting("big_size", value)
+        current["big_size"] = value
+    if "retention_days" in payload and payload["retention_days"] is not None:
+        try:
+            value = int(payload["retention_days"])
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="Retention days must be a whole number from 0 to 365. Use 0 to turn auto delete off.")
+        if value < 0 or value > 365:
+            raise HTTPException(status_code=400, detail="Retention days must be a whole number from 0 to 365. Use 0 to turn auto delete off.")
+        database.set_setting("retention_days", value)
+        current["retention_days"] = value
+    return current
+@app.post("/maintenance/cleanup")
+def manual_cleanup(payload: dict | None = None, x_api_key: str = Header(default="")):
+    require_api_key(x_api_key)
+    payload = payload or {}
+    days = payload.get("days")
+    if days is None:
+        days = database.get_model_settings()["retention_days"]
+    try:
+        days = int(days)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Days must be a whole number.")
+    if days <= 0:
+        raise HTTPException(status_code=400, detail="Days must be more than 0 for a manual cleanup.")
+    return database.delete_old_runs(days)
+@app.post("/alerts/test-email")
+def test_email(x_api_key: str = Header(default="")):
+    require_api_key(x_api_key)
+    if not smtp_configured():
+        return {"configured": False, "sent": False, "message": "SMTP is not set. Fill in SMTP_HOST, SMTP_FROM, and ALERT_EMAIL_TO in .env first."}
+    sent = send_email_alert("Log Anomaly Detector test email", "This is a test email from Log Anomaly Detector. Email alerts are set up.")
+    return {"configured": True, "sent": sent, "message": "Test email sent." if sent else "Test email failed. Check the SMTP settings and the server log."}
+@app.get("/searches")
+def list_saved_searches(x_api_key: str = Header(default="")):
+    require_api_key(x_api_key)
+    return database.list_searches()
+@app.post("/searches")
+def create_saved_search(payload: dict | None = None, x_api_key: str = Header(default="")):
+    require_api_key(x_api_key)
+    payload = payload or {}
+    try:
+        return database.save_search(payload.get("name", ""), payload.get("query", ""), payload.get("severity", ""), payload.get("triage_status", ""), payload.get("from_time", ""), payload.get("to_time", ""))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+@app.get("/searches/{search_id}")
+def get_saved_search(search_id: int, x_api_key: str = Header(default="")):
+    require_api_key(x_api_key)
+    result = database.get_search(search_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Saved search not found.")
+    return result
+@app.delete("/searches/{search_id}")
+def remove_saved_search(search_id: int, x_api_key: str = Header(default="")):
+    require_api_key(x_api_key)
+    if not database.delete_search(search_id):
+        raise HTTPException(status_code=404, detail="Saved search not found.")
+    return {"search_id": search_id, "deleted": True}
 @app.post("/retrain")
 def retrain(x_api_key: str = Header(default="")):
     require_api_key(x_api_key)
@@ -203,12 +298,12 @@ def triage_summary(run_id: int = None, x_api_key: str = Header(default="")):
     require_api_key(x_api_key)
     return database.triage_summary(run_id=run_id)
 @app.get("/triage")
-def triage(status: str = None, run_id: int = None, limit: int = 20, offset: int = 0, x_api_key: str = Header(default="")):
+def triage(status: str = None, run_id: int = None, limit: int = 20, offset: int = 0, from_time: str = None, to_time: str = None, x_api_key: str = Header(default="")):
     require_api_key(x_api_key)
     limit, offset = _page(limit, offset)
     if status is not None and status not in ("open", "acknowledged", "closed"):
         raise HTTPException(status_code=400, detail="Status must be open, acknowledged, or closed.")
-    return database.list_triage(status=status, run_id=run_id, limit=limit, offset=offset)
+    return database.list_triage(status=status, run_id=run_id, limit=limit, offset=offset, from_time=from_time, to_time=to_time)
 @app.post("/anomalies/{anomaly_id}/status")
 def anomaly_status(anomaly_id: int, payload: dict | None = None, x_api_key: str = Header(default="")):
     require_api_key(x_api_key)
@@ -285,10 +380,10 @@ def runs(limit: int = 20, offset: int = 0, x_api_key: str = Header(default="")):
     limit, offset = _page(limit, offset)
     return database.list_runs(limit=limit, offset=offset)
 @app.get("/runs/{run_id}")
-def run_detail(run_id: int, limit: int = 1000, offset: int = 0, x_api_key: str = Header(default="")):
+def run_detail(run_id: int, limit: int = 1000, offset: int = 0, from_time: str = None, to_time: str = None, x_api_key: str = Header(default="")):
     require_api_key(x_api_key)
     limit, offset = _page(limit, offset, 1000)
-    result = database.get_run(run_id, limit=limit, offset=offset)
+    result = database.get_run(run_id, limit=limit, offset=offset, from_time=from_time, to_time=to_time)
     if result is None:
         raise HTTPException(status_code=404, detail="Run not found.")
     return result

@@ -1,5 +1,5 @@
 from features import BIG_SIZE
-def security_flags(df):
+def security_flags(df, big_size=BIG_SIZE):
     df = df.copy()
     df["sec_rule"] = ""
     df["sec_severity"] = ""
@@ -24,7 +24,7 @@ def security_flags(df):
     rare = df["hour"].isin([0, 1, 2, 3, 4]) & (df["status"] >= 400)
     df.loc[rare & (df["sec_rule"] == ""), "sec_rule"] = "rare-hour-error"
     df.loc[rare & (df["sec_severity"] == ""), "sec_severity"] = "medium"
-    big = df["size"] > BIG_SIZE
+    big = df["size"] > big_size
     df.loc[big & (df["sec_rule"] == ""), "sec_rule"] = "big-download T1048"
     df.loc[big & (df["sec_severity"] == ""), "sec_severity"] = "high"
     df["sec_flag"] = df["sec_rule"] != ""

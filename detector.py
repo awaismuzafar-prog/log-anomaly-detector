@@ -26,13 +26,13 @@ def parse_log(path):
             rows.append(row)
     print(f"Parsed {len(rows)} lines, skipped {bad} bad lines.")
     return pd.DataFrame(rows)
-def rule_flags(df):
+def rule_flags(df, big_size=BIG_SIZE):
     df = df.copy()
     df["rule_flag"] = False
     df.loc[df["status"] >= 500, "rule_flag"] = True
     df.loc[df["is_admin"] == 1, "rule_flag"] = True
     df.loc[(df["ip_3h_fails"] >= 5) & (df["is_fail"] == 1), "rule_flag"] = True
-    df.loc[df["size"] > BIG_SIZE, "rule_flag"] = True
+    df.loc[df["size"] > big_size, "rule_flag"] = True
     return df
 def latest_model_path(source):
     models_dir = BASE_DIR / "models"
@@ -47,7 +47,7 @@ def latest_model_path(source):
         except (IndexError, ValueError):
             return 0
     return max(files, key=version)
-def model_flags(df):
+def model_flags(df, contamination=CONTAMINATION):
     feats = df[MODEL_FEATURES]
     df = df.copy()
     source = str(df["source"].iloc[0]) if "source" in df.columns and len(df) else ""
@@ -59,29 +59,33 @@ def model_flags(df):
         except Exception:
             model = None
     if model is None:
-        model = IsolationForest(contamination=CONTAMINATION, random_state=42)
+        model = IsolationForest(contamination=contamination, random_state=42)
         df["model_flag"] = model.fit_predict(feats) == -1
     else:
         try:
             df["model_flag"] = model.predict(feats) == -1
         except Exception:
-            fresh = IsolationForest(contamination=CONTAMINATION, random_state=42)
+            fresh = IsolationForest(contamination=contamination, random_state=42)
             df["model_flag"] = fresh.fit_predict(feats) == -1
     return df
 def check_df(df, noise_pairs=None):
+    import database
+    settings = database.get_model_settings()
+    big_size = settings["big_size"]
+    contamination = settings["contamination"]
     df = add_features(df)
     df = template_counts(df)
-    df = rule_flags(df)
-    df = model_flags(df)
+    df = rule_flags(df, big_size=big_size)
+    df = model_flags(df, contamination=contamination)
     df["text_flag"] = text_flags(df)
-    df = security_flags(df)
+    df = security_flags(df, big_size=big_size)
     df["baseline_flag"] = ewma_flags(df)
     auto_flags, auto_errors = auto_result(df)
     df["auto_flag"] = auto_flags
     df["auto_error"] = auto_errors
     df["anomaly"] = (df["rule_flag"] | df["model_flag"] | df["text_flag"] | df["sec_flag"] | df["baseline_flag"] | df["auto_flag"] | (df["template_rare"] & (df["model_flag"] | df["text_flag"])))
     df["models"] = df.apply(lambda r: ", ".join([name for name, flag in (("Rule", r["rule_flag"]), ("Isolation Forest", r["model_flag"]), ("TF-IDF", r["text_flag"]), ("Autoencoder", r["auto_flag"]), ("Security", r["sec_flag"]), ("Baseline", r["baseline_flag"])) if flag]), axis=1)
-    df["reason"] = df.apply(explain, axis=1)
+    df["reason"] = df.apply(lambda r: explain(r, big_size=big_size), axis=1)
     df.loc[df["sec_flag"], "reason"] = (df.loc[df["sec_flag"], "sec_rule"] + ": " + df.loc[df["sec_flag"], "reason"])
     if noise_pairs:
         mask = df.apply(lambda r: (str(r.get("ip", "")), str(r.get("path", ""))) in noise_pairs, axis=1)

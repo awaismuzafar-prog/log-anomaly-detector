@@ -8,6 +8,11 @@ export default defineConfig({
     proxy: {
       "/runs": "http://127.0.0.1:8000",
       "/incidents": "http://127.0.0.1:8000",
+      "/triage": "http://127.0.0.1:8000",
+      "/settings": "http://127.0.0.1:8000",
+      "/searches": "http://127.0.0.1:8000",
+      "/maintenance": "http://127.0.0.1:8000",
+      "/alerts": "http://127.0.0.1:8000",
       "/upload": "http://127.0.0.1:8000",
       "/feedback": "http://127.0.0.1:8000",
       "/health": "http://127.0.0.1:8000",

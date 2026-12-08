@@ -9,6 +9,12 @@ from config import BASE_DIR, CONTAMINATION
 from detector import MODEL_FEATURES, parse_log
 from features import add_features
 from parsers import detect_format
+def _contamination():
+    try:
+        import database
+        return database.get_model_settings()["contamination"]
+    except Exception:
+        return CONTAMINATION
 def training_sources():
     sources = []
     for folder in ["sample_logs", "data"]:
@@ -42,7 +48,7 @@ def retrain_model(source=None):
         df = add_features(df)
         feats = df[MODEL_FEATURES]
         train, test = train_test_split(feats, test_size=0.2, random_state=42)
-        model = IsolationForest(contamination=CONTAMINATION, random_state=42)
+        model = IsolationForest(contamination=_contamination(), random_state=42)
         model.fit(train)
         test_preds = model.predict(test)
         test_flag_rate = float((test_preds == -1).mean())
