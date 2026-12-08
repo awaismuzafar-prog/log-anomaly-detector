@@ -1,4 +1,11 @@
 # Log Anomaly Detector
+## Thesis
+
+- [Thesis (PDF)](docs/Log_Anomaly_Detector_Thesis.pdf)
+- [Research Paper (PDF)](docs/Log_Anomaly_Detector_Research_Paper.pdf)
+
+The thesis is 26 pages and the research paper is 8 pages, with the verified results from v21.
+
 
 This tool reads server logs and flags strange lines. It finds failed logins, server errors, scans for secret paths, big downloads, and lines that look different from the rest.
 
