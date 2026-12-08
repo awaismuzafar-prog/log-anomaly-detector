@@ -27,12 +27,14 @@ def test_read_endpoints_need_key(client):
         assert client.get(path, headers=KEY).status_code in (200, 404)
 def test_api_key_in_query_or_body_rejected(client):
     before = set(pathlib.Path("models").glob("model_*.joblib")) | set(pathlib.Path("models").glob("model_*.json"))
-    assert client.post("/retrain?api_key=testkey123").status_code == 401
-    assert client.post("/retrain", json={"api_key": "testkey123"}).status_code == 401
-    assert client.post("/retrain", headers=KEY).status_code == 200
-    after = set(pathlib.Path("models").glob("model_*.joblib")) | set(pathlib.Path("models").glob("model_*.json"))
-    for path in after - before:
-        path.unlink()
+    try:
+        assert client.post("/retrain?api_key=testkey123").status_code == 401
+        assert client.post("/retrain", json={"api_key": "testkey123"}).status_code == 401
+        assert client.post("/retrain", headers=KEY).status_code == 200
+    finally:
+        after = set(pathlib.Path("models").glob("model_*.joblib")) | set(pathlib.Path("models").glob("model_*.json"))
+        for path in after - before:
+            path.unlink()
 def test_sql_injection_ids(client):
     assert client.get("/runs/1%20OR%201=1", headers=KEY).status_code == 422
     assert client.get("/runs/999999", headers=KEY).status_code == 404

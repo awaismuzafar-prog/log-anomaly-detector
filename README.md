@@ -104,18 +104,18 @@ The app runs on http://127.0.0.1:8000, Prometheus on http://127.0.0.1:9090, and 
 
 ## Verified numbers
 
-Checked on 8 Dec 2026, Python 3.12, with the pinned requirements. All 71 tests pass with SQLite. The live Postgres test is skipped unless PG_TEST_URL is set. The psycopg pin was raised to 3.3.10 on 8 Dec 2026, because 3.2.6 has no wheel for Python 3.14 and pip failed with no matching distribution found. All other pins already have Python 3.13 and 3.14 wheels.
+Checked on 8 Dec 2026, Python 3.12, with the pinned requirements. All 72 tests pass with SQLite. The live Postgres test is skipped unless PG_TEST_URL is set. The psycopg pin was raised to 3.3.10 on 8 Dec 2026, because 3.2.6 has no wheel for Python 3.14 and pip failed with no matching distribution found. All other pins already have Python 3.13 and 3.14 wheels.
 
 - sample_logs/access.log: 1000 lines parsed, 65 flagged, grouped into 35 incidents. Autoencoder flags: 50. Isolation Forest flags: 50. TF-IDF flags: 26.
 - sample_logs/app.jsonl: 200 lines parsed, 11 flagged.
-- data/HDFS_2k.log: 2000 lines parsed, 165 flagged. Precision 0.485, recall 1.000, F1 0.653. True WARN lines: 80. Caught: 80. False alarms: 85. Autoencoder alone: precision 0.800, recall 1.000, F1 0.889.
+- data/HDFS_2k.log: 2000 lines parsed, 165 flagged. Precision 0.485, recall 1.000, F1 0.653. True WARN lines: 80. Caught: 80. False alarms: 85. Autoencoder alone: precision 0.800, recall 1.000, F1 0.889. The flagged count can move by about 12 lines on Windows, because the three small models train with floating point maths that differs by platform. The test checks 155 to 185 flagged, recall 1.000, and precision 0.43 or more, instead of one exact count.
 - data/BGL_2k.log: 2000 lines parsed, 218 flagged. Precision 0.578, recall 0.319, F1 0.411. True lines are ERROR, FATAL, and SEVERE: 395. Autoencoder alone: precision 0.618, recall 0.159, F1 0.254.
 
 Run `python evaluate.py data/HDFS_2k.log` to check the HDFS numbers yourself.
 
 ## Security
 
-Checked on 8 Dec 2026, after the hardening step. All 71 tests pass. 16 of them are security tests in tests/test_security.py. A live server was also checked. The home page loads. The upload of access.log gave 1000 total and 65 flagged. A file over 50 MB was refused with 413. A .jpg upload was refused with 400. The WebSocket sent the hello message.
+Checked on 8 Dec 2026, after the hardening step. All 72 tests pass. 16 of them are security tests in tests/test_security.py. A live server was also checked. The home page loads. The upload of access.log gave 1000 total and 65 flagged. A file over 50 MB was refused with 413. A .jpg upload was refused with 400. The WebSocket sent the hello message.
 
 These problems were found and fixed.
 
@@ -217,6 +217,6 @@ python tail_logs.py /var/log/nginx/access.log
 - demo_site.py: a small demo website that logs real HTTP requests in Apache format.
 - fetch_website_logs.py: downloads a log file from a URL or reads one from disk, then runs the detector on it.
 - run_demo_test.py: starts the demo site, makes 45 real requests, and runs the detector on the demo log.
-- tests/: 72 tests for parsers, redaction, baseline, incidents, triage, autoencoder, Postgres, the demo site, security, saved searches, email alerts, settings, and the backend. 71 pass with SQLite. The live Postgres test runs only when PG_TEST_URL is set.
+- tests/: 73 tests for parsers, redaction, baseline, incidents, triage, autoencoder, Postgres, the demo site, security, saved searches, email alerts, settings, and the backend. 72 pass with SQLite. The live Postgres test runs only when PG_TEST_URL is set.
 - monitoring/: Prometheus config and a Grafana dashboard.
 - static/index.html: the dashboard page.

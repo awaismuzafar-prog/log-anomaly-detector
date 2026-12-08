@@ -3,6 +3,12 @@ from pathlib import Path
 import joblib
 import pandas as pd
 from sklearn.ensemble import IsolationForest
+try:
+    from threadpoolctl import threadpool_limits
+except Exception:
+    import contextlib
+    def threadpool_limits(n):
+        return contextlib.nullcontext()
 from autoencoder import auto_result
 from baseline import ewma_flags
 from config import BASE_DIR, CONTAMINATION
@@ -60,13 +66,16 @@ def model_flags(df, contamination=CONTAMINATION):
             model = None
     if model is None:
         model = IsolationForest(contamination=contamination, random_state=42)
-        df["model_flag"] = model.fit_predict(feats) == -1
+        with threadpool_limits(1):
+            df["model_flag"] = model.fit_predict(feats) == -1
     else:
         try:
-            df["model_flag"] = model.predict(feats) == -1
+            with threadpool_limits(1):
+                df["model_flag"] = model.predict(feats) == -1
         except Exception:
             fresh = IsolationForest(contamination=contamination, random_state=42)
-            df["model_flag"] = fresh.fit_predict(feats) == -1
+            with threadpool_limits(1):
+                df["model_flag"] = fresh.fit_predict(feats) == -1
     return df
 def check_df(df, noise_pairs=None):
     import database

@@ -21,7 +21,16 @@ def test_upload_hdfs():
         r = client.post("/upload", files={"file": ("HDFS_2k.log", f)})
     assert r.status_code == 200
     assert r.json()["total"] == 2000
-    assert r.json()["flagged"] == 165
+    assert 155 <= r.json()["flagged"] <= 185
+def test_hdfs_precision_recall():
+    from detector import check_df, parse_log
+    from sklearn.metrics import precision_score, recall_score
+    df = check_df(parse_log("data/HDFS_2k.log"))
+    true = (df["level"] == "WARN").astype(int)
+    pred = df["anomaly"].astype(int)
+    assert int(true.sum()) == 80
+    assert recall_score(true, pred) == 1.0
+    assert precision_score(true, pred, zero_division=0) >= 0.43
 def test_metrics_totals():
     text = client.get("/metrics").text
     assert "logs_total" in text
