@@ -5,30 +5,36 @@ from alerts import should_alert
 from config import ALERT_EMAIL_TO, SMTP_FROM, SMTP_HOST, SMTP_PASSWORD, SMTP_PORT, SMTP_USER, SMTP_USE_TLS
 logger = logging.getLogger("log-anomaly-detector")
 HIGH_SEVERITIES = ("high", "critical")
+def _clean_header(value):
+    return str(value or "").replace("\n", " ").replace("\r", " ").strip()
 def smtp_configured():
     return bool(SMTP_HOST and SMTP_FROM and ALERT_EMAIL_TO)
 def send_email_alert(subject, body):
     if not smtp_configured():
         return False
     message = EmailMessage()
-    message["Subject"] = subject
+    message["Subject"] = _clean_header(subject)
     message["From"] = SMTP_FROM
     message["To"] = ALERT_EMAIL_TO
     message.set_content(body)
+    server = None
     try:
+        server = smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=10)
         if SMTP_USE_TLS:
-            server = smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=10)
             server.starttls()
-        else:
-            server = smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=10)
         if SMTP_USER:
             server.login(SMTP_USER, SMTP_PASSWORD)
         server.send_message(message)
-        server.quit()
         return True
     except Exception as exc:
         logger.warning(f"Email alert failed: {exc}")
         return False
+    finally:
+        if server is not None:
+            try:
+                server.quit()
+            except Exception:
+                pass
 def send_high_severity_incident_emails(run_id, incidents):
     import database
     sent = 0
@@ -40,8 +46,8 @@ def send_high_severity_incident_emails(run_id, incidents):
             continue
         if not should_alert("email-incident", str(incident_id)):
             continue
-        rule = incident.get("rule", "anomaly")
-        ip = incident.get("ip", "")
+        rule = _clean_header(incident.get("rule", "anomaly"))
+        ip = _clean_header(incident.get("ip", ""))
         subject = f"[Log Anomaly Detector] High severity incident: {rule} from {ip}"
         lines = [f"Incident {incident_id} in run {run_id}.", f"Rule: {rule}", f"IP: {ip}", f"Count: {incident.get('count', 0)}", f"First seen: {incident.get('first_seen', '')}", f"Last seen: {incident.get('last_seen', '')}", "", "Flagged lines:"]
         for member in members[:10]:

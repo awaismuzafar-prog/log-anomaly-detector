@@ -1,7 +1,9 @@
 import email_alerts
 from fastapi.testclient import TestClient
+import backend
 from backend import app
 client = TestClient(app)
+client.headers.update({"X-API-Key": backend.API_KEY})
 def test_send_returns_false_when_unconfigured():
     assert email_alerts.smtp_configured() is False
     assert email_alerts.send_email_alert("subject", "body") is False

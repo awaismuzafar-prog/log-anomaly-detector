@@ -1,6 +1,8 @@
 from fastapi.testclient import TestClient
+import backend
 from backend import app
 client = TestClient(app)
+client.headers.update({"X-API-Key": backend.API_KEY})
 def _upload():
     with open("sample_logs/access.log", "rb") as f:
         return client.post("/upload", files={"file": ("access.log", f)}).json()

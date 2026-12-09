@@ -8,7 +8,8 @@ LOG_PATH = BASE_DIR / "demo_logs" / "demo_access.log"
 LOCK = threading.Lock()
 def log_line(ip, method, path, status, size):
     now = datetime.now(timezone.utc).strftime("%d/%b/%Y:%H:%M:%S +0000")
-    line = f'{ip} - - [{now}] "{method} {path} HTTP/1.1" {status} {size}\n'
+    clean_path = str(path).replace("\n", "_").replace("\r", "_")
+    line = f'{ip} - - [{now}] "{method} {clean_path} HTTP/1.1" {status} {size}\n'
     with LOCK:
         with open(LOG_PATH, "a", encoding="utf-8") as f:
             f.write(line)

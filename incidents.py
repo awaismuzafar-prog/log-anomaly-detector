@@ -48,7 +48,7 @@ def group_incidents(rows, window_minutes=WINDOW_MINUTES):
         key = group_key(row)
         current = groups.get(key)
         when = row["_when"]
-        if current is None or (when is not None and current["_first_when"] is not None and when - current["_first_when"] > timedelta(minutes=window_minutes)):
+        if current is None or (when is None and current["_first_when"] is not None) or (when is not None and current["_first_when"] is not None and when - current["_first_when"] > timedelta(minutes=window_minutes)):
             current = {"key": key, "rule": key.split("|", 1)[0], "ip": str(row.get("ip", "") or ""), "template": str(row.get("template", "") or row.get("path", "")), "first_seen": str(row.get("time", "") or ""), "last_seen": str(row.get("time", "") or ""), "count": 0, "anomaly_ids": [], "representative": dict(row), "_first_when": when}
             current["representative"].pop("_when", None)
             groups[key + "#" + str(len(order))] = current

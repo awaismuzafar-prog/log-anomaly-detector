@@ -89,7 +89,7 @@ tr:hover td { background: #f8fafc; }
 <h2>Model tuning</h2>
 <p>Change how strict the checks are. The next upload uses the new values.</p>
 <div class="filters">
-<label>Isolation Forest contamination (0.01 to 0.5): <input type="number" id="tuneContamination" step="0.01" min="0.01" max="0.5" value="0.05"></label>
+<label>Contamination (0.01 to 0.5). This setting applies to all three models, Isolation Forest, TF-IDF, and autoencoder: <input type="number" id="tuneContamination" step="0.01" min="0.01" max="0.5" value="0.05"></label>
 <label>Big download threshold in bytes: <input type="number" id="tuneBigSize" step="1000" min="0" value="500000"></label>
 <label>Keep runs for this many days (0 turns auto delete off): <input type="number" id="tuneRetention" step="1" min="0" max="365" value="30"></label>
 <button class="btn btn-primary" id="saveTuningBtn">Save settings</button>
@@ -138,6 +138,9 @@ tr:hover td { background: #f8fafc; }
 </div>
 <div class="filters">
 <label>Search: <input id="filterText" placeholder="IP, path, status, or reason"></label>
+<label>IP: <input id="filterIp" placeholder="Filter by IP"></label>
+<label>Path: <input id="filterPath" placeholder="Filter by path"></label>
+<label>Status: <input id="filterStatus" placeholder="Filter by status, like 500"></label>
 <label>Severity: <select id="filterSev"><option value="">All severities</option><option>critical</option><option>high</option><option>medium</option></select></label>
 <label>From: <input type="datetime-local" id="filterFrom"></label>
 <label>To: <input type="datetime-local" id="filterTo"></label>
@@ -370,7 +373,10 @@ async function showRun(id) {
 function filteredList() {
   const q = document.getElementById('filterText').value.toLowerCase();
   const sev = document.getElementById('filterSev').value;
-  return current.filter(a => (!sev || a.severity === sev) && (triageTab === 'all' || (a.triage_status || 'open') === triageTab) && (!q || [a.ip, a.path, String(a.status), a.reason].join(' ').toLowerCase().includes(q)));
+  const fIp = document.getElementById('filterIp').value.toLowerCase();
+  const fPath = document.getElementById('filterPath').value.toLowerCase();
+  const fStatus = document.getElementById('filterStatus').value.trim();
+  return current.filter(a => (!sev || a.severity === sev) && (triageTab === 'all' || (a.triage_status || 'open') === triageTab) && (!fIp || String(a.ip || '').toLowerCase().includes(fIp)) && (!fPath || String(a.path || '').toLowerCase().includes(fPath)) && (!fStatus || String(a.status) === fStatus) && (!q || [a.ip, a.path, String(a.status), a.reason].join(' ').toLowerCase().includes(q)));
 }
 function renderAnomalies() {
   const list = filteredList();
@@ -435,9 +441,19 @@ function exportCSV() {
   a.download = 'anomalies.csv';
   a.click();
 }
-function connectWs() {
+async function wsUrl() {
   const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const k = apiKey(); const ws = new WebSocket(wsProtocol + '//' + window.location.host + '/ws' + (k ? ('?api_key=' + encodeURIComponent(k)) : ''));
+  const base = wsProtocol + '//' + window.location.host + '/ws';
+  const k = apiKey();
+  if (!k) return base;
+  try {
+    const res = await fetch('/ws-token', { method: 'POST', headers: { 'X-API-Key': k } });
+    if (res.ok) { const data = await res.json(); return base + '?token=' + encodeURIComponent(data.token); }
+  } catch (e) { void e; }
+  return base;
+}
+async function connectWs() {
+  const ws = new WebSocket(await wsUrl());
   ws.onopen = () => setLive(true);
   ws.onclose = () => { setLive(false); setTimeout(connectWs, 5000); };
   ws.onerror = () => { setLive(false); };
@@ -465,6 +481,9 @@ renderTriageTabs();
 loadSettings();
 loadSavedSearches();
 document.getElementById('filterText').addEventListener('input', () => { page = 0; renderAnomalies(); });
+document.getElementById('filterIp').addEventListener('input', () => { page = 0; renderAnomalies(); });
+document.getElementById('filterPath').addEventListener('input', () => { page = 0; renderAnomalies(); });
+document.getElementById('filterStatus').addEventListener('input', () => { page = 0; renderAnomalies(); });
 document.getElementById('filterSev').addEventListener('change', () => { page = 0; renderAnomalies(); });
 document.getElementById('pagePrev').addEventListener('click', () => { if (page > 0) { page--; renderAnomalies(); } });
 document.getElementById('pageNext').addEventListener('click', () => { page++; renderAnomalies(); });

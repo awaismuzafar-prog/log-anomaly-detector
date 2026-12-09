@@ -14,6 +14,43 @@ def _check_closing_reason(status, closing_reason):
     if status == "closed":
         if str(closing_reason or "").strip() not in CLOSING_REASONS:
             raise ValueError("A closing reason is required to close. Pick True positive, Benign true positive, False positive, or Needs more data.")
+def _safe_int(value, default=0):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+def _validate_ids(ids):
+    if not isinstance(ids, list) or len(ids) > 100:
+        raise ValueError("Ids must be a list of up to 100 numbers.")
+    cleaned = []
+    for item in ids:
+        if isinstance(item, bool):
+            raise ValueError("Ids must be a list of up to 100 numbers.")
+        if isinstance(item, int):
+            cleaned.append(item)
+        elif isinstance(item, str) and item.strip().isdigit():
+            cleaned.append(int(item.strip()))
+        else:
+            raise ValueError("Ids must be a list of up to 100 numbers.")
+    return list(dict.fromkeys(cleaned))
+def _parse_stored_time(value):
+    if value is None or str(value).strip() == "":
+        return None
+    text = str(value).strip()
+    try:
+        parsed = datetime.fromisoformat(text.replace(" ", "T", 1))
+        return parsed.replace(tzinfo=None)
+    except ValueError:
+        pass
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%d/%b/%Y:%H:%M:%S %z"):
+        try:
+            parsed = datetime.strptime(text, fmt)
+            if parsed.tzinfo is not None:
+                parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+            return parsed
+        except ValueError:
+            continue
+    return None
 def get_db():
     if is_postgres():
         import psycopg
@@ -63,6 +100,9 @@ def init_db():
         _exec(conn, "ALTER TABLE anomalies ADD COLUMN severity TEXT DEFAULT 'medium'")
     if "models" not in cols:
         _exec(conn, "ALTER TABLE anomalies ADD COLUMN models TEXT DEFAULT ''")
+    for name in ("template", "sec_rule"):
+        if name not in cols:
+            _exec(conn, "ALTER TABLE anomalies ADD COLUMN " + name + " TEXT DEFAULT ''")
     for name, default in (("triage_status", "'open'"), ("closing_reason", "''"), ("closed_by", "''"), ("closed_at", "''")):
         if name not in cols:
             _exec(conn, "ALTER TABLE anomalies ADD COLUMN " + name + " TEXT DEFAULT " + default)
@@ -132,6 +172,8 @@ def save_search(name, query="", severity="", triage_status="", from_time="", to_
         raise ValueError("A name is required to save a search.")
     if len(name) > 100:
         raise ValueError("Name must be 100 characters or less.")
+    if "<script" in name.lower():
+        raise ValueError("Search name must not contain script tags.")
     conn = get_db()
     search_id = _insert_id(conn, "INSERT INTO saved_searches (name, query, severity, triage_status, from_time, to_time) VALUES (?, ?, ?, ?, ?, ?)", (name, str(query or ""), str(severity or ""), str(triage_status or ""), str(from_time or ""), str(to_time or "")))
     conn.commit()
@@ -158,13 +200,17 @@ def delete_search(search_id):
     conn.close()
     return True
 def delete_old_runs(days):
-    if days is None or int(days) <= 0:
+    if days is None or _safe_int(days) <= 0:
         return {"runs": 0, "anomalies": 0, "incidents": 0}
     from datetime import timedelta
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=int(days))).isoformat(timespec="seconds")
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=_safe_int(days))).replace(tzinfo=None)
     conn = get_db()
-    old = _exec(conn, "SELECT id FROM runs WHERE created_at < ?", (cutoff,)).fetchall()
-    run_ids = [int(r["id"]) for r in old]
+    all_runs = _exec(conn, "SELECT id, created_at FROM runs").fetchall()
+    run_ids = []
+    for r in all_runs:
+        created = _parse_stored_time(r["created_at"])
+        if created is not None and created < cutoff:
+            run_ids.append(int(r["id"]))
     if not run_ids:
         conn.close()
         return {"runs": 0, "anomalies": 0, "incidents": 0}
@@ -195,11 +241,11 @@ def get_noise_pairs():
     return {(r["ip"], r["path"]) for r in rows}
 def save_run(filename, fmt, total, flagged, bad_df):
     conn = get_db()
-    run_id = _insert_id(conn, "INSERT INTO runs (filename, format, total, flagged) VALUES (?, ?, ?, ?)", (filename, fmt, int(total), int(flagged)))
+    run_id = _insert_id(conn, "INSERT INTO runs (filename, format, total, flagged) VALUES (?, ?, ?, ?)", (filename, fmt, _safe_int(total), _safe_int(flagged)))
     rows = []
     for _, row in bad_df.iterrows():
-        rows.append((run_id, str(row.get("ip", "")), str(row.get("time", "")), str(row.get("method", "")), str(row.get("path", "")), int(row.get("status", 0)), int(row.get("size", 0)), str(row.get("reason", "")), str(row.get("sec_severity", "medium") or "medium"), str(row.get("line", "")), str(row.get("models", ""))))
-    _many(conn, "INSERT INTO anomalies (run_id, ip, time, method, path, status, size, reason, severity, line, models) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+        rows.append((run_id, str(row.get("ip", "")), str(row.get("time", "")), str(row.get("method", "")), str(row.get("path", "")), _safe_int(row.get("status", 0)), _safe_int(row.get("size", 0)), str(row.get("reason", "")), str(row.get("sec_severity", "medium") or "medium"), str(row.get("line", "")), str(row.get("models", "")), str(row.get("template", "")), str(row.get("sec_rule", ""))))
+    _many(conn, "INSERT INTO anomalies (run_id, ip, time, method, path, status, size, reason, severity, line, models, template, sec_rule) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
     conn.commit()
     conn.close()
     return run_id
@@ -214,6 +260,12 @@ def save_incidents(run_id, groups):
     conn.commit()
     conn.close()
     return saved
+def delete_incidents_for_run(run_id):
+    conn = get_db()
+    _exec(conn, "DELETE FROM incident_members WHERE incident_id IN (SELECT id FROM incidents WHERE run_id = ?)", (run_id,))
+    _exec(conn, "DELETE FROM incidents WHERE run_id = ?", (run_id,))
+    conn.commit()
+    conn.close()
 def build_incidents_for_run(run_id):
     from incidents import group_incidents
     conn = get_db()
@@ -223,6 +275,7 @@ def build_incidents_for_run(run_id):
         return None
     rows = _exec(conn, "SELECT * FROM anomalies WHERE run_id = ? ORDER BY id", (run_id,)).fetchall()
     conn.close()
+    delete_incidents_for_run(run_id)
     groups = group_incidents([dict(r) for r in rows])
     return save_incidents(run_id, groups)
 def list_incidents(run_id=None, status=None, limit=20, offset=0):
@@ -271,10 +324,11 @@ def set_incident_status(incident_id, status, closing_reason="", closed_by=""):
     conn.close()
     return get_incident(incident_id)
 def bulk_incident_status(ids, status, closing_reason="", closed_by=""):
+    cleaned = _validate_ids(ids)
     _check_status(status)
     _check_closing_reason(status, closing_reason)
     updated = []
-    for incident_id in list(dict.fromkeys([int(i) for i in ids or []])):
+    for incident_id in cleaned:
         result = set_incident_status(incident_id, status, closing_reason, closed_by)
         if result is not None:
             updated.append(result)
@@ -300,14 +354,44 @@ def set_anomaly_status(anomaly_id, status, closing_reason="", closed_by=""):
     conn.close()
     return get_anomaly(anomaly_id)
 def bulk_anomaly_status(ids, status, closing_reason="", closed_by=""):
+    cleaned = _validate_ids(ids)
     _check_status(status)
     _check_closing_reason(status, closing_reason)
     updated = []
-    for anomaly_id in list(dict.fromkeys([int(i) for i in ids or []])):
+    for anomaly_id in cleaned:
         result = set_anomaly_status(anomaly_id, status, closing_reason, closed_by)
         if result is not None:
             updated.append(result)
     return updated
+def _normalise_time_bound(value):
+    parsed = _parse_range_bound(value)
+    if parsed is None:
+        return None
+    return parsed
+def _time_sql_clause(alias, from_time=None, to_time=None):
+    start = _normalise_time_bound(from_time)
+    end = _normalise_time_bound(to_time)
+    if start is None and end is None:
+        return "", []
+    col = alias + ".time"
+    formats = ("%d/%b/%Y:%H:%M:%S +0000", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S")
+    parts = []
+    params = []
+    for fmt in formats:
+        low = start.strftime(fmt) if start is not None else None
+        high = end.strftime(fmt) if end is not None else None
+        term = []
+        if low is not None:
+            term.append(col + " >= ?")
+            params.append(low)
+        if high is not None:
+            term.append(col + " <= ?")
+            params.append(high)
+        if term:
+            parts.append("(" + " AND ".join(term) + ")")
+    other = "(" + col + " NOT GLOB '[0-9][0-9]/[A-Z][a-z][a-z]/[0-9]*' AND " + col + " NOT GLOB '20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]*')"
+    clause = "((" + " OR ".join(parts) + ") OR " + other + ")"
+    return clause, params
 def list_triage(status=None, run_id=None, limit=20, offset=0, from_time=None, to_time=None):
     query = "SELECT a.*, r.filename AS filename FROM anomalies a JOIN runs r ON r.id = a.run_id"
     params = []
@@ -318,6 +402,10 @@ def list_triage(status=None, run_id=None, limit=20, offset=0, from_time=None, to
     if run_id is not None:
         clauses.append("a.run_id = ?")
         params.append(run_id)
+    time_clause, time_params = _time_sql_clause("a", from_time, to_time)
+    if time_clause:
+        clauses.append(time_clause)
+        params.extend(time_params)
     if clauses:
         query += " WHERE " + " AND ".join(clauses)
     query += " ORDER BY a.id LIMIT ? OFFSET ?"
@@ -341,6 +429,7 @@ def _filter_by_time(rows, from_time=None, to_time=None):
     for row in rows:
         when = parse_time(row.get("time", ""))
         if when is None:
+            kept.append(row)
             continue
         if start is not None and when < start:
             continue
@@ -390,11 +479,68 @@ def get_stats(run_id):
     by_sev = _exec(conn, "SELECT severity, COUNT(*) as n FROM anomalies WHERE run_id = ? GROUP BY severity", (run_id,)).fetchall()
     by_status = _exec(conn, "SELECT status, COUNT(*) as n FROM anomalies WHERE run_id = ? GROUP BY status ORDER BY n DESC LIMIT 5", (run_id,)).fetchall()
     by_model = []
-    for name in ("Isolation Forest", "TF-IDF", "Autoencoder"):
+    for name in ("Rule", "Isolation Forest", "TF-IDF", "Autoencoder", "Security", "Baseline"):
         row = _exec(conn, "SELECT COUNT(*) as n FROM anomalies WHERE run_id = ? AND models LIKE ?", (run_id, "%" + name + "%")).fetchone()
         by_model.append({"model": name, "n": int(row["n"])})
+    weights = {"high": 3, "medium": 2, "low": 1}
+    risk_rows = _exec(conn, "SELECT ip, severity, COUNT(*) as n FROM anomalies WHERE run_id = ? GROUP BY ip, severity", (run_id,)).fetchall()
+    scores = {}
+    for r in risk_rows:
+        ip = r["ip"]
+        entry = scores.get(ip, {"ip": ip, "risk_score": 0, "n": 0})
+        entry["risk_score"] += weights.get(str(r["severity"]).lower(), 1) * int(r["n"])
+        entry["n"] += int(r["n"])
+        scores[ip] = entry
+    top_risky = sorted(scores.values(), key=lambda x: (-x["risk_score"], -x["n"]))[:5]
     conn.close()
-    return {"top_ips": [dict(r) for r in top_ips], "by_severity": [dict(r) for r in by_sev], "by_status": [dict(r) for r in by_status], "by_model": by_model}
+    by_http_status = [dict(r) for r in by_status]
+    return {"top_ips": [dict(r) for r in top_ips], "by_severity": [dict(r) for r in by_sev], "by_http_status": by_http_status, "by_status": by_http_status, "by_model": by_model, "top_risky_ips": top_risky}
+def weekly_report(days=7):
+    from datetime import timedelta
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=_safe_int(days, 7))
+    conn = get_db()
+    runs = _exec(conn, "SELECT * FROM runs").fetchall()
+    run_ids = []
+    run_rows = []
+    for r in runs:
+        created = _parse_stored_time(r["created_at"])
+        if created is not None and created >= cutoff:
+            run_ids.append(int(r["id"]))
+            run_rows.append(dict(r))
+    if not run_ids:
+        conn.close()
+        return {"days": _safe_int(days, 7), "runs": 0, "total": 0, "flagged": 0, "anomalies": {"open": 0, "acknowledged": 0, "closed": 0, "all": 0}, "incidents": {"open": 0, "acknowledged": 0, "closed": 0, "all": 0}, "top_ips": [], "top_rules": [], "closed_reasons": []}
+    placeholders = ", ".join(["?"] * len(run_ids))
+    anomalies = _exec(conn, "SELECT * FROM anomalies WHERE run_id IN (" + placeholders + ")", run_ids).fetchall()
+    incidents = _exec(conn, "SELECT * FROM incidents WHERE run_id IN (" + placeholders + ")", run_ids).fetchall()
+    conn.close()
+    counts = {"open": 0, "acknowledged": 0, "closed": 0}
+    ip_counts = {}
+    for a in anomalies:
+        status = str(a["triage_status"])
+        if status in counts:
+            counts[status] += 1
+        ip_counts[str(a["ip"])] = ip_counts.get(str(a["ip"]), 0) + 1
+    counts["all"] = sum(counts.values())
+    inc_counts = {"open": 0, "acknowledged": 0, "closed": 0}
+    rule_counts = {}
+    closed_reasons = {}
+    for i in incidents:
+        status = str(i["status"])
+        if status in inc_counts:
+            inc_counts[status] += 1
+        rule_counts[str(i["rule"])] = rule_counts.get(str(i["rule"]), 0) + 1
+        reason = str(i["closing_reason"] or "").strip()
+        if reason:
+            closed_reasons[reason] = closed_reasons.get(reason, 0) + 1
+    for a in anomalies:
+        reason = str(a["closing_reason"] or "").strip()
+        if reason:
+            closed_reasons[reason] = closed_reasons.get(reason, 0) + 1
+    top_ips = [{"ip": ip, "n": n} for ip, n in sorted(ip_counts.items(), key=lambda x: -x[1])[:5]]
+    top_rules = [{"rule": rule, "n": n} for rule, n in sorted(rule_counts.items(), key=lambda x: -x[1])[:5]]
+    closed_list = [{"reason": reason, "n": n} for reason, n in sorted(closed_reasons.items(), key=lambda x: -x[1])]
+    return {"days": _safe_int(days, 7), "runs": len(run_rows), "total": sum(_safe_int(r["total"]) for r in run_rows), "flagged": sum(_safe_int(r["flagged"]) for r in run_rows), "anomalies": counts, "incidents": {**inc_counts, "all": sum(inc_counts.values())}, "top_ips": top_ips, "top_rules": top_rules, "closed_reasons": closed_list}
 def list_runs(limit=20, offset=0):
     conn = get_db()
     rows = _exec(conn, "SELECT * FROM runs ORDER BY id DESC LIMIT ? OFFSET ?", (limit, offset)).fetchall()
@@ -406,8 +552,23 @@ def get_run(run_id, limit=1000, offset=0, from_time=None, to_time=None):
     if run is None:
         conn.close()
         return None
-    total = _exec(conn, "SELECT COUNT(*) AS n FROM anomalies WHERE run_id = ?", (run_id,)).fetchone()["n"]
-    rows = _exec(conn, "SELECT * FROM anomalies WHERE run_id = ? ORDER BY id LIMIT ? OFFSET ?", (run_id, limit, offset)).fetchall()
+    time_clause, time_params = _time_sql_clause("", from_time, to_time)
+    if time_clause:
+        time_clause = time_clause.replace(".time", "time")
+    count_query = "SELECT COUNT(*) AS n FROM anomalies WHERE run_id = ?"
+    count_params = [run_id]
+    if time_clause:
+        count_query += " AND " + time_clause
+        count_params.extend(time_params)
+    total = _exec(conn, count_query, count_params).fetchone()["n"]
+    rows_query = "SELECT * FROM anomalies WHERE run_id = ?"
+    rows_params = [run_id]
+    if time_clause:
+        rows_query += " AND " + time_clause
+        rows_params.extend(time_params)
+    rows_query += " ORDER BY id LIMIT ? OFFSET ?"
+    rows_params.extend([limit, offset])
+    rows = _exec(conn, rows_query, rows_params).fetchall()
     conn.close()
     filtered = _filter_by_time([dict(r) for r in rows], from_time, to_time)
     return {"run": dict(run), "total_anomalies": int(total), "anomalies": filtered}

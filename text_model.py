@@ -17,5 +17,5 @@ def text_flags(df, contamination=0.05):
         return [False] * len(df)
     model = IsolationForest(contamination=contamination, random_state=42)
     with threadpool_limits(1):
-        preds = model.fit_predict(X.toarray())
+        preds = model.fit_predict(X)
     return list(preds == -1)

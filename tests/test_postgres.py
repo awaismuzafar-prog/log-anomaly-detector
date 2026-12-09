@@ -27,12 +27,10 @@ def test_id_and_now_defaults(monkeypatch):
     assert database._id_col() == "SERIAL PRIMARY KEY"
     assert database._now_default() == "now()::text"
 def test_postgres_url_builder(monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", "")
-    monkeypatch.setattr(config, "DATABASE_URL", "")
-    assert config.postgres_url().startswith("postgresql://")
-    assert "5432" in config.postgres_url()
-    monkeypatch.setattr(config, "DATABASE_URL", "postgresql://a:b@h:5432/d")
-    assert config.postgres_url() == "postgresql://a:b@h:5432/d"
+    assert not hasattr(config, "postgres_url")
+    monkeypatch.setattr(database, "DATABASE_URL", "")
+    assert database.is_postgres() is False
+    assert config.POSTGRES_PASSWORD != "logdetector"
 def test_migrate_copy_table_sqlite(tmp_path):
     source = tmp_path / "src.db"
     conn = sqlite3.connect(source)

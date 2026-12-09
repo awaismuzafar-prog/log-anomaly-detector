@@ -54,9 +54,16 @@ def latest_model_path(source):
             return 0
     return max(files, key=version)
 def model_flags(df, contamination=CONTAMINATION):
-    feats = df[MODEL_FEATURES]
     df = df.copy()
-    source = str(df["source"].iloc[0]) if "source" in df.columns and len(df) else ""
+    if len(df) == 0:
+        df["model_flag"] = pd.Series([], dtype=bool, index=df.index)
+        return df
+    feats = df[MODEL_FEATURES]
+    source = ""
+    if "source" in df.columns:
+        modes = df["source"].mode()
+        if len(modes):
+            source = str(modes.iloc[0])
     path = latest_model_path(source)
     model = None
     if path is not None:
@@ -86,10 +93,10 @@ def check_df(df, noise_pairs=None):
     df = template_counts(df)
     df = rule_flags(df, big_size=big_size)
     df = model_flags(df, contamination=contamination)
-    df["text_flag"] = text_flags(df)
+    df["text_flag"] = text_flags(df, contamination)
     df = security_flags(df, big_size=big_size)
     df["baseline_flag"] = ewma_flags(df)
-    auto_flags, auto_errors = auto_result(df)
+    auto_flags, auto_errors = auto_result(df, contamination)
     df["auto_flag"] = auto_flags
     df["auto_error"] = auto_errors
     df["anomaly"] = (df["rule_flag"] | df["model_flag"] | df["text_flag"] | df["sec_flag"] | df["baseline_flag"] | df["auto_flag"] | (df["template_rare"] & (df["model_flag"] | df["text_flag"])))

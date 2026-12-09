@@ -1,7 +1,9 @@
 from fastapi.testclient import TestClient
+import backend
 from backend import app
 from incidents import group_incidents
 client = TestClient(app)
+client.headers.update({"X-API-Key": backend.API_KEY})
 def row(ip, time, path="/login", status=401, rule="brute-force T1110.001"):
     return {"id": 1, "ip": ip, "time": time, "path": path, "status": status, "reason": rule + ": 5 failed logins", "template": "/login 401", "sec_rule": rule}
 def test_group_incidents_60_minute_window():

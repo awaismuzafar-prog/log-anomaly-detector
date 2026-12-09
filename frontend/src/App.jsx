@@ -12,6 +12,9 @@ export default function App() {
   const [status, setStatus] = useState("Upload a log file to see your first anomalies.")
   const [live, setLive] = useState(false)
   const [search, setSearch] = useState("")
+  const [filterIp, setFilterIp] = useState("")
+  const [filterPath, setFilterPath] = useState("")
+  const [filterStatus, setFilterStatus] = useState("")
   const [severity, setSeverity] = useState("")
   const [fromTime, setFromTime] = useState("")
   const [toTime, setToTime] = useState("")
@@ -164,10 +167,20 @@ export default function App() {
   useEffect(() => {
     let timer = null
     let closed = false
-    function connect() {
+    async function tokenUrl() {
+      if (!apiKeyRef.current) return `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}/ws`
+      try {
+        const res = await fetch("/ws-token", { method: "POST", headers: { "X-API-Key": apiKeyRef.current } })
+        if (res.ok) {
+          const data = await res.json()
+          return `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}/ws?token=${encodeURIComponent(data.token)}`
+        }
+      } catch (e) { void e }
+      return `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}/ws`
+    }
+    async function connect() {
       if (closed) return
-      const proto = window.location.protocol === "https:" ? "wss:" : "ws:"
-      const ws = new WebSocket(`${proto}//${window.location.host}/ws${apiKeyRef.current ? `?api_key=${encodeURIComponent(apiKeyRef.current)}` : ""}`)
+      const ws = new WebSocket(await tokenUrl())
       wsRef.current = ws
       ws.onopen = () => setLive(true)
       ws.onclose = () => {
@@ -292,9 +305,12 @@ export default function App() {
   const q = search.toLowerCase()
   const filtered = anomalies.filter((a) => {
     const hit = !q || [a.ip, a.path, a.status, a.reason].join(" ").toLowerCase().includes(q)
+    const ipHit = !filterIp || String(a.ip || "").toLowerCase().includes(filterIp.toLowerCase())
+    const pathHit = !filterPath || String(a.path || "").toLowerCase().includes(filterPath.toLowerCase())
+    const statusHit = !filterStatus || String(a.status) === filterStatus
     const sev = !severity || a.severity === severity
     const tab = triageTab === "all" || (a.triage_status || "open") === triageTab
-    return hit && sev && tab
+    return hit && ipHit && pathHit && statusHit && sev && tab
   })
   const triageCounts = triageSummary ? triageSummary.anomalies : { all: anomalies.length, open: 0, acknowledged: 0, closed: 0 }
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE))
@@ -353,7 +369,7 @@ export default function App() {
           <h2>Model tuning</h2>
           <p>Change how strict the checks are. The next upload uses the new values.</p>
           <div className="filters">
-            <label>Isolation Forest contamination (0.01 to 0.5): <input type="number" step="0.01" min="0.01" max="0.5" value={tuning.contamination} onChange={(e) => setTuning({ ...tuning, contamination: e.target.value })} /></label>
+            <label>Contamination (0.01 to 0.5). This setting applies to all three models, Isolation Forest, TF-IDF, and autoencoder: <input type="number" step="0.01" min="0.01" max="0.5" value={tuning.contamination} onChange={(e) => setTuning({ ...tuning, contamination: e.target.value })} /></label>
             <label>Big download threshold in bytes: <input type="number" step="1000" min="0" value={tuning.big_size} onChange={(e) => setTuning({ ...tuning, big_size: e.target.value })} /></label>
             <label>Keep runs for this many days (0 turns auto delete off): <input type="number" step="1" min="0" max="365" value={tuning.retention_days} onChange={(e) => setTuning({ ...tuning, retention_days: e.target.value })} /></label>
             <button className="btn btn-primary" onClick={saveTuning}>Save settings</button>
@@ -445,6 +461,9 @@ export default function App() {
           </div>
           <div className="filters">
             <label>Search: <input value={search} onChange={(e) => { setSearch(e.target.value); setPage(0) }} placeholder="IP, path, status, or reason" /></label>
+            <label>IP: <input value={filterIp} onChange={(e) => { setFilterIp(e.target.value); setPage(0) }} placeholder="Filter by IP" /></label>
+            <label>Path: <input value={filterPath} onChange={(e) => { setFilterPath(e.target.value); setPage(0) }} placeholder="Filter by path" /></label>
+            <label>Status: <input value={filterStatus} onChange={(e) => { setFilterStatus(e.target.value); setPage(0) }} placeholder="Filter by status, like 500" /></label>
             <label>Severity: <select value={severity} onChange={(e) => { setSeverity(e.target.value); setPage(0) }}><option value="">All severities</option><option>critical</option><option>high</option><option>medium</option></select></label>
             <label>From: <input type="datetime-local" value={fromTime} onChange={(e) => { setFromTime(e.target.value); setPage(0) }} /></label>
             <label>To: <input type="datetime-local" value={toTime} onChange={(e) => { setToTime(e.target.value); setPage(0) }} /></label>

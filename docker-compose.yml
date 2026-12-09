@@ -3,7 +3,7 @@ services:
     image: postgres:16-alpine
     environment:
       - POSTGRES_USER=${POSTGRES_USER:-logdetector}
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-logdetector}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-change-me}
       - POSTGRES_DB=${POSTGRES_DB:-logdetector}
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -23,7 +23,7 @@ services:
     env_file:
       - .env
     environment:
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-logdetector}:${POSTGRES_PASSWORD:-logdetector}@db:5432/${POSTGRES_DB:-logdetector}
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-logdetector}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-logdetector}
     depends_on:
       db:
         condition: service_healthy
@@ -43,7 +43,8 @@ services:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning
       - ./monitoring/grafana/dashboards:/etc/grafana/dashboards
     environment:
-      - GF_SECURITY_ADMIN_PASSWORD=admin
+      # Set GF_SECURITY_ADMIN_PASSWORD in .env before production.
+      - GF_SECURITY_ADMIN_PASSWORD=${GF_SECURITY_ADMIN_PASSWORD:-change-me-before-production}
     restart: unless-stopped
 volumes:
   pgdata:

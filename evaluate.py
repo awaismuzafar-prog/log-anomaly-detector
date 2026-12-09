@@ -16,7 +16,9 @@ def main():
         return
     source = df["source"].iloc[0] if "source" in df.columns and len(df) else ""
     if source == "bgl":
-        true = df["level"].isin(["ERROR", "FATAL", "SEVERE"]).astype(int)
+        true = df["level"].isin(["WARNING", "ERROR", "FATAL", "SEVERE"]).astype(int)
+    elif source == "hdfs":
+        true = df["level"].isin(["WARN", "ERROR", "FATAL"]).astype(int)
     else:
         true = (df["level"] == "WARN").astype(int)
     print(f"True anomaly lines: {int(true.sum())}")

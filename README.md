@@ -1,5 +1,11 @@
 # Log Anomaly Detector
 
+[![CI](https://github.com/awaismuzafar-prog/log-anomaly-detector/actions/workflows/ci.yml/badge.svg)](https://github.com/awaismuzafar-prog/log-anomaly-detector/actions/workflows/ci.yml)
+
+Version 1.8.3, 9 Dec 2026.
+
+Published on Zenodo: https://doi.org/10.5281/zenodo.24979196
+
 This tool reads server logs and flags strange lines. It finds failed logins, server errors, scans for secret paths, big downloads, and lines that look different from the rest.
 
 ## How to run it
@@ -18,6 +24,8 @@ If pip fails on psycopg, run `pip install "psycopg[binary]==3.3.10"` on its own 
 On Linux or macOS, use `.venv/bin/activate` in place of `.venv\Scripts\activate`.
 
 Open http://127.0.0.1:8000 in a browser. Upload a log file and check the run.
+
+API docs are at http://127.0.0.1:8000/docs. FastAPI serves them. The page lists every endpoint and lets you try it.
 
 To run it from the command line instead:
 
@@ -48,9 +56,9 @@ Private data is redacted before it is stored. Email addresses, passwords, tokens
 
 The web page shows total lines, flagged lines, flag rate, and critical count. It has a bar chart of the top bad IPs and a donut chart by severity. You can search by IP, path, status, or reason, filter by severity, and page through the flagged lines. Each line has Real, Noise, and Unsure buttons. You can export the filtered lines as CSV. Pick a from and to time to see only the flagged lines in that time range. Save a search by name to reuse it later, and delete it when you do not need it.
 
-The Model tuning panel lets you change the Isolation Forest contamination and the big download threshold. Save it, and the next upload uses the new values. It also holds the retention setting and buttons to test email alerts and delete old runs now.
+The Model tuning panel lets you change the contamination and the big download threshold. The contamination setting applies to all three models, Isolation Forest, TF-IDF, and autoencoder, not just Isolation Forest. Save it, and the next upload uses the new values. It also holds the retention setting and buttons to test email alerts and delete old runs now.
 
-The backend has a live WebSocket feed at /ws. When a new run is ready, open dashboards update at once. It also has a health check at /health and Prometheus metrics at /metrics.
+The backend has a live WebSocket feed at /ws. When a new run is ready, open dashboards update at once. It also has a health check at /health and Prometheus metrics at /metrics. The dashboards get a short lived token first with POST /ws-token and the X-API-Key header, then they connect to /ws?token=... The API key is never put in the URL. If the token endpoint is not there yet, the dashboard falls back to the old /ws?api_key=... link only when /ws-token gives a 404.
 
 Retraining saves one model per log format in models/. The detector loads the model for the format it is checking, if one exists. If no model exists, it fits a fresh one. Retraining also records a test flag rate for each model.
 
@@ -68,7 +76,7 @@ To retrain on a schedule, run `python scheduler.py`. It retrains daily at 3am by
 
 Copy .env.example to .env and change the values. The settings are LOG_LEVEL, LOG_DB_PATH, DATABASE_URL, POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB, POSTGRES_HOST, POSTGRES_PORT, MAX_UPLOAD_MB, CONTAMINATION, RETRAIN_HOUR, API_KEY, LOG_ALERT_WEBHOOK, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM, ALERT_EMAIL_TO, SMTP_USE_TLS, and RETENTION_DAYS. Leave DATABASE_URL empty to use SQLite. Set it to a Postgres URL to use Postgres.
 
-If API_KEY is set, send it as an X-API-Key header on every endpoint, including the read endpoints, /upload, /retrain, and /feedback. The key is not accepted in a query string or in a JSON body. The WebSocket feed at /ws also needs the key. If it is empty, the endpoints stay open.
+API_KEY is required. The app will not start without one, unless ALLOW_NO_API_KEY=1 is set for a local demo. Send it as an X-API-Key header on every endpoint, including the read endpoints, /upload, /retrain, and /feedback. The key is not accepted in a query string or in a JSON body. The WebSocket feed at /ws takes a short lived token from POST /ws-token instead, and the dashboards fetch that token with the API key header first.
 
 If LOG_ALERT_WEBHOOK is set, alerts are sent to that Slack, Discord, or Teams webhook. Alerts are deduped by rule and IP for one hour. The dedup list is saved in alerts_seen.json, so it survives a restart.
 
@@ -100,22 +108,22 @@ The script copies runs, anomalies, feedback, incidents, and incident members, th
 docker compose up --build
 ```
 
-The app runs on http://127.0.0.1:8000, Prometheus on http://127.0.0.1:9090, and Grafana on http://127.0.0.1:3000. Grafana login is admin / admin. Docker Compose starts Postgres too, on a named volume called pgdata, with a healthcheck. The api service waits for the database to be healthy, then connects with DATABASE_URL. In Compose the app always uses Postgres. To use SQLite in Compose, remove the db service and the DATABASE_URL line from docker-compose.yml.
+The app runs on http://127.0.0.1:8000, Prometheus on http://127.0.0.1:9090, and Grafana on http://127.0.0.1:3000. Grafana login is admin, with the password set by GF_SECURITY_ADMIN_PASSWORD in docker-compose.yml. The default in the file is a change-me placeholder. Change it before you use Grafana. Docker Compose starts Postgres too, on a named volume called pgdata, with a healthcheck. The api service waits for the database to be healthy, then connects with DATABASE_URL. In Compose the app always uses Postgres. To use SQLite in Compose, remove the db service and the DATABASE_URL line from docker-compose.yml.
 
 ## Verified numbers
 
-Checked on 8 Dec 2026, Python 3.12, with the pinned requirements. All 72 tests pass with SQLite. The live Postgres test is skipped unless PG_TEST_URL is set. The psycopg pin was raised to 3.3.10 on 8 Dec 2026, because 3.2.6 has no wheel for Python 3.14 and pip failed with no matching distribution found. All other pins already have Python 3.13 and 3.14 wheels.
+Checked on 9 Dec 2026, Python 3.12, with the pinned requirements. The full run on 9 Dec 2026 collected 123 tests. 122 passed, 1 skipped. The live Postgres test is skipped unless PG_TEST_URL is set. The psycopg pin was raised to 3.3.10 on 8 Dec 2026, because 3.2.6 has no wheel for Python 3.14 and pip failed with no matching distribution found. All other pins already have Python 3.13 and 3.14 wheels.
 
 - sample_logs/access.log: 1000 lines parsed, 65 flagged, grouped into 35 incidents. Autoencoder flags: 50. Isolation Forest flags: 50. TF-IDF flags: 26.
 - sample_logs/app.jsonl: 200 lines parsed, 11 flagged.
-- data/HDFS_2k.log: 2000 lines parsed, 165 flagged. Precision 0.485, recall 1.000, F1 0.653. True WARN lines: 80. Caught: 80. False alarms: 85. Autoencoder alone: precision 0.800, recall 1.000, F1 0.889. The flagged count can move by about 12 lines on Windows, because the three small models train with floating point maths that differs by platform. The test checks 155 to 185 flagged, recall 1.000, and precision 0.43 or more, instead of one exact count.
-- data/BGL_2k.log: 2000 lines parsed, 218 flagged. Precision 0.578, recall 0.319, F1 0.411. True lines are ERROR, FATAL, and SEVERE: 395. Autoencoder alone: precision 0.618, recall 0.159, F1 0.254.
+- data/HDFS_2k.log: 2000 lines parsed, 171 flagged. Precision 0.468, recall 1.000, F1 0.637. True WARN lines: 80. Caught: 80. False alarms: 91. Autoencoder alone: precision 0.800, recall 1.000, F1 0.889. The count moved from 165 to 171 in v1.8.3 because the TF-IDF model now flags 100 lines instead of 97. The test checks 155 to 185 flagged, recall 1.000, and precision 0.43 or more, instead of one exact count. The flagged count can move by about 12 lines on Windows, because the three small models train with floating point maths that differs by platform. The test checks 155 to 185 flagged, recall 1.000, and precision 0.43 or more, instead of one exact count.
+- data/BGL_2k.log: 2000 lines parsed, 217 flagged. Precision 0.613, recall 0.330, F1 0.429. True lines are WARNING, ERROR, FATAL, and SEVERE: 403. WARNING now counts as true, it did not before v1.8.3. Autoencoder alone: precision 0.696, recall 0.176, F1 0.281.
 
 Run `python evaluate.py data/HDFS_2k.log` to check the HDFS numbers yourself.
 
 ## Security
 
-Checked on 8 Dec 2026, after the hardening step. All 72 tests pass. 16 of them are security tests in tests/test_security.py. A live server was also checked. The home page loads. The upload of access.log gave 1000 total and 65 flagged. A file over 50 MB was refused with 413. A .jpg upload was refused with 400. The WebSocket sent the hello message.
+Checked on 9 Dec 2026, after the v1.8.3 fixes. The full run gave 122 passed, 1 skipped out of 123 tests. A live server was also checked on 9 Dec 2026. The home page loads. The upload of access.log gave 1000 total, 65 flagged, and 35 incidents. No key gave 401, a wrong key gave 401, and 11 wrong keys in a row gave 429. The WebSocket token endpoint works, and the health check reports the last run and the parse failure rate.
 
 These problems were found and fixed.
 
@@ -150,6 +158,16 @@ The backend has GET /triage?status=open, GET /triage/summary, POST /anomalies/{i
 The dashboards show status tabs with counts: All, Open, Acknowledged, Closed. Tick alerts to bulk acknowledge or bulk close them. The bulk close button refuses to close without a reason. The detail drawer shows the triage status, closing reason, who closed it, and when.
 
 Checked on access.log: 65 open at first. After 1 acknowledge, 3 bulk acknowledges, 1 close, and 2 bulk closes, the counts were 58 open, 4 acknowledged, and 3 closed. The counts add up to 65.
+
+## Search, risk scores, and weekly reports
+
+Search filters live in search.py. Call search_anomalies(rows, query, ip, path, status, severity, from_time, to_time) with the flagged lines from a run. The free text query looks in the IP, path, status, reason, and severity. The ip and path filters match part of the value. The status filter matches the full status, like 500. The severity filter matches one severity, like high. The from_time and to_time filters keep only lines in that time range. Leave a filter empty to skip it. The function gives back the matching lines in the same order. To wire it into the backend, read the rows for a run, take the filters from the query string, call search_anomalies with them, and return the filtered list. Both dashboards already send ip, path, status, and severity filters, not just free text.
+
+Risk scores live in reports.py. Call risk_score(ip, rows) with one IP and the flagged lines. A critical line is worth 4, a high line is worth 3, a medium line is worth 2, and a low line is worth 1. If the IP has a security flag on any of its lines, add 2 more, only once per IP. Call risk_score with no IP, or call risk_scores(rows), to get all IPs sorted from the highest score down.
+
+Silence and parser failure alerts live in reports.py too. Call silence_check(last_run_time, parse_failure_rate) with the time of the last run and the share of lines that failed to parse. It says silent is true when there has been no run in the last 24 hours. It says parse_warning is true when parse failures are over 10 percent. Give the rate as a fraction like 0.2, or as a number like 20. Both work.
+
+The weekly summary also lives in reports.py. Call weekly_summary(rows, incidents) with the flagged lines and the incidents from the last 7 days. It gives back the total count, the open and closed counts, counts by severity, the top 5 IPs, the top 5 rules, the closed reasons with their counts, and the incident counts by status. Lines older than 7 days are left out.
 
 ## React dashboard
 
@@ -192,6 +210,10 @@ To check a live log on a Linux server, point tail_logs.py at the log file:
 python tail_logs.py /var/log/nginx/access.log
 ```
 
+## Research paper
+
+The research paper for this project is in thesis/. It is published on Zenodo: https://doi.org/10.5281/zenodo.24979196
+
 ## Files
 
 - frontend/: React and Vite dashboard, with the run commands in frontend/README.md.
@@ -214,9 +236,13 @@ python tail_logs.py /var/log/nginx/access.log
 - config.py: settings from the environment and .env.
 - logging_config.py: JSON logs to stdout and logs/app.log.
 - evaluate.py: precision, recall, and F1 on HDFS and BGL.
+- search.py: search filters for flagged lines, by text, IP, path, status, severity, and time range.
+- reports.py: per IP risk scores, silence and parse failure checks, and the weekly summary.
 - demo_site.py: a small demo website that logs real HTTP requests in Apache format.
 - fetch_website_logs.py: downloads a log file from a URL or reads one from disk, then runs the detector on it.
 - run_demo_test.py: starts the demo site, makes 45 real requests, and runs the detector on the demo log.
-- tests/: 73 tests for parsers, redaction, baseline, incidents, triage, autoencoder, Postgres, the demo site, security, saved searches, email alerts, settings, and the backend. 72 pass with SQLite. The live Postgres test runs only when PG_TEST_URL is set.
+- tests/: 123 tests for parsers, redaction, baseline, incidents, triage, autoencoder, Postgres, the demo site, security, saved searches, email alerts, settings, search, risk, reports, and the backend. 122 pass, 1 skipped on 9 Dec 2026, see the Verified numbers section. The live Postgres test runs only when PG_TEST_URL is set.
 - monitoring/: Prometheus config and a Grafana dashboard.
 - static/index.html: the dashboard page.
+- SECURITY.md: how to report a security problem.
+- CONTRIBUTING.md: how to run the tests and submit a change.

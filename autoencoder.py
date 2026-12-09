@@ -1,3 +1,4 @@
+import logging
 import warnings
 import numpy as np
 from sklearn.neural_network import MLPRegressor
@@ -12,6 +13,7 @@ AUTO_FEATURES = ["hour", "status", "size_log", "path_len", "is_admin", "ip_fails
 def auto_result(df, contamination=0.05):
     n = len(df)
     if n < 20:
+        logging.warning("autoencoder skipped, only %s rows, need at least 20", n)
         return [False] * n, [0.0] * n
     feats = df[AUTO_FEATURES].to_numpy(dtype=float)
     feats = np.nan_to_num(feats, nan=0.0, posinf=0.0, neginf=0.0)
@@ -22,7 +24,7 @@ def auto_result(df, contamination=0.05):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             model.fit(scaled, scaled)
-            rebuilt = model.predict(scaled)
+        rebuilt = model.predict(scaled)
     errors = np.mean((scaled - rebuilt) ** 2, axis=1)
     threshold = float(np.percentile(errors, 100 * (1 - contamination)))
     flags = [bool(x) for x in errors >= threshold]
@@ -30,6 +32,6 @@ def auto_result(df, contamination=0.05):
 def auto_flags(df, contamination=0.05):
     flags, _ = auto_result(df, contamination)
     return flags
-def auto_scores(df):
-    _, errors = auto_result(df)
+def auto_scores(df, contamination=0.05):
+    _, errors = auto_result(df, contamination)
     return errors

@@ -1,6 +1,8 @@
 from fastapi.testclient import TestClient
+import backend
 from backend import app
 client = TestClient(app)
+client.headers.update({"X-API-Key": backend.API_KEY})
 def test_save_and_list_search():
     r = client.post("/searches", json={"name": "brute force", "query": "203.0.113.99", "severity": "high", "triage_status": "open"})
     assert r.status_code == 200

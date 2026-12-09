@@ -7,3 +7,4 @@ logs/
 models/
 .env
 .pytest_cache/
+alerts_seen.json
